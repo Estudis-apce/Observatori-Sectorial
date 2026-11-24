@@ -43,15 +43,15 @@ body { background-color: var(--app-bg); }
 
 .image-apce-container {
   display: flex;
-  justify-content: flex-start;
+  justify-content: center;
   align-items: center;
   width: 100%;
   margin: 0;
 }
 
 .image-apce-container .image-apce {
-  width: clamp(190px, 20vw, 285px);
-  max-width: min(72vw, 285px);
+  width: clamp(130px, 13vw, 175px);
+  max-width: min(60vw, 175px);
   height: auto;
   aspect-ratio: 350 / 149;
   object-fit: contain;
@@ -77,7 +77,7 @@ body { background-color: var(--app-bg); }
   border-radius: 18px !important;
   background: var(--app-surface-solid, #fff7ed) !important;
   box-shadow: 0 4px 18px var(--app-shadow);
-  padding: clamp(10px, 1.4vw, 18px) clamp(14px, 2vw, 28px);
+  padding: clamp(6px, 0.8vw, 10px) clamp(12px, 1.6vw, 20px);
   margin-bottom: 6px;
 }
 .element-container:has(.header-card-anchor) + div[data-testid="stVerticalBlockBorderWrapper"] [data-testid="stVerticalBlockBorderWrapper"] {
@@ -89,7 +89,7 @@ body { background-color: var(--app-bg); }
   border: none;
   background: transparent;
   padding: 0;
-  margin: 0;
+  margin: 0 auto;
 }
 /* Redueix l'espai entre la targeta i el títol de cada apartat (el primer que es
    mostra en cada pestanya: "INDICADORS TERRITORIALS", "VIABILITAT FINANCERA"...),
@@ -508,7 +508,9 @@ div[data-testid="stMetric"]  label{
    es deixa aquí sense usar -- si es reactiva la pestanya (veure comentari a
    APP_Dades.py, línia ~2325), l'icona ja hi és, no cal tornar-la a escriure. */
 .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] {
-  & > label:nth-child(1) { --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2m6.93 6h-2.95a15.7 15.7 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.92 8M12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96M4.26 14a7.8 7.8 0 0 1 0-4h3.38a16.5 16.5 0 0 0 0 4zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A7.99 7.99 0 0 1 5.08 16m2.95-8H5.08a7.99 7.99 0 0 1 4.33-3.56A15.7 15.7 0 0 0 8.03 8M12 19.96c-.83-1.2-1.48-2.53-1.91-3.96h3.82c-.43 1.43-1.08 2.76-1.91 3.96M14.34 14H9.66a14.8 14.8 0 0 1 0-4h4.68a14.8 14.8 0 0 1 0 4m.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 0 1-4.33 3.56M16.36 14a16.5 16.5 0 0 0 0-4h3.38a7.8 7.8 0 0 1 0 4z'/%3E%3C/svg%3E"); }
+  /* Indicadors Territorials: silueta de Catalunya (dibuixada a partir del mapa de municipis de l'app). */
+  & > label:nth-child(1) { --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2.0 19.9 L2.8 19.3 L2.5 18.8 L2.8 18.1 L2.3 16.8 L3.4 15.8 L3.1 13.8 L3.8 13.2 L3.1 12.1 L4.8 10.5 L4.5 9.9 L5.1 9.4 L5.8 6.6 L5.4 5.3 L5.8 4.2 L5.4 4.0 L5.0 3.0 L5.3 2.1 L7.8 2.7 L8.4 3.4 L9.6 3.3 L10.1 4.3 L10.2 5.7 L11.9 5.1 L13.2 5.5 L13.7 6.4 L15.3 5.7 L17.0 6.6 L17.9 6.5 L17.9 6.0 L19.6 5.3 L21.1 5.7 L21.2 6.5 L22.0 6.6 L21.6 7.4 L21.0 7.1 L20.7 7.5 L21.4 9.7 L21.1 10.5 L19.5 11.8 L15.3 14.0 L14.6 15.3 L7.2 17.5 L5.4 19.5 L6.5 20.2 L6.4 20.5 L5.1 21.6 L4.8 21.6 L4.7 21.4 L5.7 20.9 L4.8 21.0 L4.2 21.9 L2.8 21.0 L2.8 20.5 Z'/%3E%3C/svg%3E"); }
+  & > label:nth-child(1)::before { width: 1.6em; height: 1.6em; margin: -0.3em 0; }
   & > label:nth-child(2) { --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M17 11V3H7v4H3v14h8v-4h2v4h8V11zM7 19H5v-2h2zm0-4H5v-2h2zm0-4H5V9h2zm4 4H9v-2h2zm0-4H9V9h2zm0-4H9V5h2zm4 8h-2v-2h2zm0-4h-2V9h2zm0-4h-2V5h2zm4 12h-2v-2h2zm0-4h-2v-2h2zm0-4h-2V9h2z'/%3E%3C/svg%3E"); }
   & > label:nth-child(3) { --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 2c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm7 7V3.5L18.5 9z'/%3E%3C/svg%3E"); }
   & > label:nth-child(4) { --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2m0 2v4h10V4H7m0 6v2h2v-2H7m4 0v2h2v-2h-2m4 0v2h2v-2h-2m-8 4v2h2v-2H7m4 0v2h2v-2h-2m4 0v4h2v-4h-2m-8 4v2h2v-2H7m4 0v2h2v-2h-2'/%3E%3C/svg%3E"); }
@@ -551,6 +553,136 @@ div[data-testid="stMetric"]  label{
     justify-content: center;
   }
 }
+/* Submenús (Indicadors Territorials i Estudi d'Oferta) sense pictograma: només el menú principal de la capçalera
+   en porta. Sense icona, més espai horitzontal a cada botó perquè el menú continuï ben equilibrat. */
+.element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] label::before,
+.element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] label::before {
+  display: none;
+}
+.element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label,
+.element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label {
+  justify-content: center;
+  padding-left: clamp(12px, 1.8vw, 20px);
+  padding-right: clamp(12px, 1.8vw, 20px);
+}
+
+/* ===========================================================================
+   NAVEGACIÓ SUBRATLLADA (menú principal i submenús)
+   Dos nivells de navegació amb subratllat en lloc de caixa plena: el menú principal (capçalera) amb subratllat gruixut
+   i text gran, i els submenús d'àrees (Indicadors Territorials i Estudi d'Oferta) amb subratllat fi i text més petit.
+   L'opció activa va en color de marca amb la línia a sota; en passar el ratolí, el text agafa el color de marca. Els
+   botons plens queden reservats per triar dades (Venda / Lloguer / Demografia...), així "subratllat = em moc" i
+   "recuadre ple = trio". Tot amb colors del tema. Còpia de la versió anterior (píndoles): Docs_and_reviews/historic/
+   codi_antic/copia_2026-11-24_menus_actuals.
+   ========================================================================== */
+.element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label,
+.element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label,
+.element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label {
+  background: transparent !important;
+  border: 0 !important;
+  border-bottom: 3px solid transparent !important;
+  border-radius: 0 !important;
+  color: var(--app-text) !important;
+  min-height: 0 !important;
+  transition: color 0.15s, border-color 0.15s;
+}
+.element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label:hover,
+.element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label:hover,
+.element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label:hover {
+  background: transparent !important;
+  color: var(--app-primary) !important;
+}
+.element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label:has(input:checked),
+.element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label:has(input:checked),
+.element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label:has(input:checked) {
+  background: transparent !important;
+  color: var(--app-primary) !important;
+  border-bottom-color: var(--app-primary) !important;
+}
+/* El text de dins de cada opció (<p> dins d'un stMarkdownContainer) té el color fixat per la regla genèrica dels contenidors
+   de Markdown, i això trenca l'herència: sense això, el color de passar el ratolí arribava a l'etiqueta però no al text. */
+.element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label:hover *,
+.element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label:hover *,
+.element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label:hover * {
+  color: inherit !important;
+}
+/* Nivell 1: menú principal de la capçalera, sense caixa, més gran i amb espai entre opcions */
+.element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] {
+  gap: clamp(10px, 1.7vw, 24px);
+  flex-wrap: nowrap;
+}
+.element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label {
+  padding: 12px 4px 10px !important;
+}
+.element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label p {
+  font-size: clamp(0.84rem, 0.74rem + 0.32vw, 1.05rem) !important;
+}
+@media (max-width: 1100px) {
+  .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] {
+    gap: 10px;
+  }
+  .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label {
+    gap: 5px;
+  }
+  .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label p {
+    font-size: 0.78rem !important;
+  }
+}
+@media (max-width: 900px) {
+  .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] {
+    flex-wrap: wrap;
+  }
+}
+/* Nivell 2: submenús d'àrees, sense la caixa contenidora, subratllat fi i text una mica més petit */
+.element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"],
+.element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  gap: clamp(14px, 2vw, 26px);
+  margin: 4px auto 18px;
+}
+.element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label,
+.element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label {
+  border-bottom-width: 2px !important;
+  padding: 6px 2px 7px !important;
+}
+.element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label p,
+.element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label p {
+  font-size: clamp(0.8rem, 0.74rem + 0.28vw, 0.98rem) !important;
+  font-weight: 600 !important;
+}
+@media (max-width: 760px) {
+  .element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"],
+  .element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] {
+    justify-content: center;
+  }
+}
+
+/* Sense el recuadre gris de focus quan es fa clic amb el ratolí a una opció dels menús i dels botons de selecció. El contorn
+   només es mostra amb el teclat (:focus-visible), perquè la navegació amb tabulador continuï sent visible. */
+[role="radiogroup"] > label,
+.element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label,
+.element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label,
+.element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label {
+  -webkit-tap-highlight-color: transparent;
+}
+[role="radiogroup"] > label:focus-within,
+.element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label:focus-within,
+.element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label:focus-within,
+.element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label:focus-within {
+  outline: none !important;
+  box-shadow: none !important;
+}
+[role="radiogroup"] > label:has(input:focus-visible),
+.element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label:has(input:focus-visible),
+.element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label:has(input:focus-visible),
+.element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label:has(input:focus-visible) {
+  outline: 2px solid var(--app-focus) !important;
+  outline-offset: 2px;
+}
+
 /* Ajustos automàtics per a controls natius de Streamlit en mode fosc. */
 [data-testid="stMarkdownContainer"],
 [data-testid="stWidgetLabel"],
@@ -637,12 +769,9 @@ div[data-testid="stMetric"]  label{
 .element-container:has(.theme-toggle-anchor) + .element-container {
   width: fit-content !important;
   margin-left: auto;
-  margin-right: 0;
-  /* Mateixa compensació que la targeta de capçalera: Streamlit posa un gap de 16 px
-     entre cada element de la columna, inclosos els divs àncora buits que hi ha
-     abans, i sense això l'interruptor deixava una franja morta a dalt de tot. */
-  margin-top: -34px;
-  padding: 2px 10px;
+  margin-right: auto;
+  margin-top: 0;
+  padding: 2px 6px;
 }
 /* Streamlit dona width:100% (via l'ample del contenidor de pàgina) al
    checkbox/toggle intern per defecte: forcem que s'ajusti al contingut
@@ -878,7 +1007,7 @@ html, body, [data-testid="stAppViewContainer"], section.main { scroll-behavior: 
    color de marca quan està actiu (mateixa tècnica que .menu-nav-anchor).
    ========================================================================== */
 .element-container:has(.comparativa-toggle-anchor) + .element-container [data-testid="stCheckbox"] {
-  margin-top: 12px;
+  margin-top: 0.75rem;
 }
 .element-container:has(.comparativa-toggle-anchor) + .element-container [data-testid="stCheckbox"] label {
   display: inline-flex;
@@ -930,4 +1059,285 @@ html, body, [data-testid="stAppViewContainer"], section.main { scroll-behavior: 
   .js-plotly-plot .ytick text {
     font-size: 9px !important;
   }
+}
+
+/* ===== Fitxa de demanda potencial: introducció (context abans de la fitxa) ===== */
+.intro-fitxa-demanda {
+  background: var(--app-surface-solid);
+  border: 1px solid var(--app-border);
+  border-left: 4px solid var(--app-primary);
+  border-radius: 8px;
+  padding: 14px 20px;
+  margin: 8px 0 16px 0;
+  color: var(--app-text);
+  font-size: 0.95rem;
+  line-height: 1.5;
+  text-align: left;
+}
+.intro-fitxa-demanda h4 {
+  margin: 0 0 8px 0;
+  padding: 0;
+  font-size: 1.05rem;
+  color: var(--app-text);
+  text-align: left;
+}
+.intro-fitxa-demanda p { margin: 0 0 8px 0; }
+.intro-fitxa-demanda p:last-child { margin-bottom: 0; }
+
+
+/* Etiquetes sota els gràfics de la fitxa de província (Espanya > Províncies). Cada etiqueta té dues
+   parts: el concepte (suau) i el valor (en negreta; ple de color quan és el valor clau). Només colors
+   de l'app, així segueixen el tema clar/fosc. */
+.prov-etiquetes {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 4px 0 14px 0;
+}
+.prov-tag {
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  border-radius: 999px;
+  border: 1px solid var(--app-border-strong);
+  background: var(--app-surface-solid);
+  box-shadow: 0 1px 4px var(--app-shadow);
+  font-size: 0.8rem;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.prov-tag-k {
+  padding: 4px 8px 4px 12px;
+  color: var(--app-text);
+  opacity: 0.78;
+}
+.prov-tag-v {
+  padding: 4px 12px 4px 8px;
+  color: var(--app-text);
+  font-weight: 700;
+  border-left: 1px solid var(--app-border);
+}
+.prov-tag-v-pos {
+  background: var(--app-primary);
+  border-left-color: var(--app-primary);
+  color: var(--app-text-inverse);
+}
+
+/* Línia fina entre les files d'indicadors de la fitxa de província. */
+.prov-sep {
+  border: none;
+  border-top: 1px solid var(--app-border-strong);
+  margin: 26px 0 4px 0;
+}
+
+/* Títol de cada fila d'indicador de la fitxa de província; el color segueix el tema clar/fosc. */
+.prov-fila-titol {
+  color: var(--app-text);
+  text-align: center;
+  font-weight: 700;
+  margin: 6px 0 10px 0;
+  padding: 0;
+}
+
+/* ===========================================================================
+   CONTROL SEGMENTAT (botons de selecció del contingut)
+   Tots els st.radio() de l'app, menys els tres menús de navegació (Menú principal, Indicadors
+   territorials i Secció, que mantenen la pastilla amb pictograma), es dibuixen com una sola barra
+   amb segments iguals: l'actiu va ple de color i la resta, transparents. S'ajusta al contingut (sense
+   estirar-se per tota la pàgina) i, si no hi caben, els segments passen a la línia següent.
+   Tot amb els colors de l'app, així segueix el tema clar/fosc.
+   ========================================================================== */
+[role="radiogroup"]:not([aria-label="Menú principal"]):not([aria-label="Indicadors territorials"]):not([aria-label="Secció"]) {
+  display: flex;
+  flex-direction: row !important;
+  flex-wrap: nowrap;
+  gap: 2px;
+  width: max-content;
+  box-sizing: border-box;
+  padding: 3px;
+  border: 1px solid var(--app-border-strong);
+  border-radius: 11px;
+  background: var(--app-surface-solid);
+}
+[role="radiogroup"]:not([aria-label="Menú principal"]):not([aria-label="Indicadors territorials"]):not([aria-label="Secció"]) > label {
+  flex: 1 1 auto;
+  justify-content: center;
+  min-height: 34px;
+  margin: 0;
+  padding: 6px clamp(12px, 1.6vw, 20px);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: center;
+}
+[role="radiogroup"]:not([aria-label="Menú principal"]):not([aria-label="Indicadors territorials"]):not([aria-label="Secció"]) > label p {
+  white-space: normal;
+  text-align: center;
+  font-weight: 600;
+}
+[role="radiogroup"]:not([aria-label="Menú principal"]):not([aria-label="Indicadors territorials"]):not([aria-label="Secció"]) > label:hover {
+  background: color-mix(in srgb, var(--app-primary) 14%, transparent);
+  border-color: transparent;
+}
+[role="radiogroup"]:not([aria-label="Menú principal"]):not([aria-label="Indicadors territorials"]):not([aria-label="Secció"]) > label:has(input:checked) {
+  background: var(--app-primary);
+  color: var(--app-text-inverse);
+}
+
+/* Títol dels desplegables (Municipi, Indicador, Any...): només el nom, petit i suau. */
+[data-testid="stSelectbox"] label p {
+  font-size: 0.8rem;
+  font-weight: 600;
+  opacity: 0.8;
+  margin-bottom: 0;
+}
+
+/* Barra de botons segmentats centrada, com el menú territorial de sobre. Una sola barra: l'àncora
+   .sel-centrat-anchor la centra. Dos controls a la mateixa línia (barra + barra, o barra + índex d'apartats):
+   es posen dins d'un st.container() amb .sel-fila-anchor, que el converteix en una fila centrada on cada
+   control té l'amplada del seu contingut. No depèn de les columnes de Streamlit (el seu ample en píxels
+   canvia segons la versió). Les àncores no ocupen lloc. */
+.element-container:has(.sel-centrat-anchor),
+.element-container:has(.sel-fila-anchor) {
+  display: none;
+}
+.element-container:has(.sel-centrat-anchor) + .element-container [role="radiogroup"] {
+  margin-left: auto;
+  margin-right: auto;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) {
+  flex-direction: row !important;
+  width: 100% !important;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) > .element-container,
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) [data-testid="stRadio"],
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) [data-testid="stMarkdown"] {
+  /* Streamlit hi posa un ample en píxels (el del contenidor): s'anul·la perquè cada control tingui el seu. */
+  width: auto !important;
+  flex: 0 0 auto;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) .viab-toc {
+  margin: 0;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) [data-testid="stMarkdownContainer"] {
+  /* Streamlit hi resta 16 px de marge inferior (compensa el marge dels paràgrafs): aquí desalineava l'índex. */
+  margin-bottom: 0 !important;
+}
+
+/* Els segments no es parteixen en dues files a l'ordinador i a la tauleta: una sola línia. Només al mòbil
+   (on una barra llarga no hi cap) passen a la línia següent. */
+[role="radiogroup"]:not([aria-label="Menú principal"]):not([aria-label="Indicadors territorials"]):not([aria-label="Secció"]) > label p {
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  [role="radiogroup"]:not([aria-label="Menú principal"]):not([aria-label="Indicadors territorials"]):not([aria-label="Secció"]) {
+    flex-wrap: wrap;
+    width: fit-content;
+    max-width: 100%;
+  }
+  [role="radiogroup"]:not([aria-label="Menú principal"]):not([aria-label="Indicadors territorials"]):not([aria-label="Secció"]) > label p {
+    white-space: normal;
+  }
+}
+
+/* Índex d'apartats (Estudi d'Oferta > Catalunya): tots els apartats dins d'un mateix grup, amb l'aspecte de la barra
+   de botons segmentats, en una sola línia (a la tauleta i a l'ordinador). */
+.viab-toc.viab-toc-linia {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 2px;
+  width: max-content;
+  min-width: max-content;
+  padding: 3px;
+  border: 1px solid var(--app-border-strong);
+  border-radius: 11px;
+  background: var(--app-surface-solid);
+}
+.viab-toc.viab-toc-linia a {
+  min-height: 34px;
+  padding: 6px clamp(12px, 1.6vw, 20px);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.viab-toc.viab-toc-linia a:hover {
+  background: color-mix(in srgb, var(--app-primary) 14%, transparent);
+  border-color: transparent;
+}
+@media (max-width: 900px) {
+  .viab-toc.viab-toc-linia {
+    flex-wrap: wrap;
+    width: fit-content;
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
+/* Botó al costat d'un desplegable (Informe de mercat): baixa fins a l'alçada de la caixa del desplegable, que porta
+   títol a sobre, i agafa la mateixa alçada. L'àncora no ocupa lloc. */
+.element-container:has(.btn-alineat-anchor) {
+  display: none;
+}
+.element-container:has(.btn-alineat-anchor) + .element-container {
+  margin-top: 1.55rem;
+}
+.element-container:has(.btn-alineat-anchor) + .element-container button {
+  min-height: 40px;
+  white-space: nowrap;
+}
+
+/* Informe de mercat per municipi: tria del municipi + "Generar" a la fila i, a sota, a tot l'ample, l'estat de la generació i la
+   targeta "Informe llest" amb el botó de descàrrega. */
+[data-testid="stSpinner"] {
+  justify-content: center;
+  padding: 10px 0;
+}
+.informe-llest {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 6px auto 4px;
+  padding: 12px 24px 12px 18px;
+  border: 1px solid var(--app-border-strong);
+  border-left: 5px solid var(--app-primary);
+  border-radius: 12px;
+  background: var(--app-surface-solid);
+  color: var(--app-text);
+  line-height: 1.35;
+  text-align: left;
+}
+.informe-llest-icona {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--app-primary);
+  color: var(--app-text-inverse);
+  font-weight: 700;
+}
+.informe-llest small {
+  opacity: 0.75;
+}
+.element-container:has(.informe-llest) + .element-container {
+  display: flex;
+  justify-content: center;
+}
+.element-container:has(.informe-llest) + .element-container button {
+  min-width: 300px;
+  min-height: 46px;
+  font-size: 1.02rem;
+  font-weight: 700;
 }

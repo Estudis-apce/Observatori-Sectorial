@@ -6,8 +6,8 @@ __pycache__/
 Thumbs.db
 .DS_Store
 
-# Interruptor local de les seccions encara no publicades (Viabilitat Financera i
-# Fitxa de demanda potencial). Si aquest fitxer existeix, l'app les mostra. MAI
+# Interruptor local de les seccions encara no publicades (Viabilitat Financera;
+# la fitxa de demanda potencial ja és pública). Si aquest fitxer existeix, l'app les mostra. MAI
 # ha d'arribar al repositori: a producció no hi és i, per tant, no es veuen.
 .seccions-en-proves
 

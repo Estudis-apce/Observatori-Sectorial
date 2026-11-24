@@ -12,6 +12,8 @@ import sys
 import traceback
 import os
 import re
+import unicodedata
+import warnings
 
 # ---------------------------
 # Third-party libraries
@@ -74,7 +76,7 @@ def auto_spinner(func):
 
 # ========== SECCIONS EN PROVES ==========
 # Interruptor per a les seccions acabades però encara no publicades ("Viabilitat
-# Financera" i "Fitxa de demanda potencial"). Estan APAGADES per defecte, de manera
+# Financera"; la fitxa de demanda potencial ja és pública). Estan APAGADES per defecte, de manera
 # que a producció no es veuen encara que el codi hi sigui; s'encenen només on hi ha
 # el fitxer marcador (que està al .gitignore i, per tant, mai arriba al repositori)
 # o la variable d'entorn.
@@ -517,6 +519,7 @@ FONTS_INDICADORS = {
         "Producció": "MIVAU",
         "Compravendes": "INE",
         "Preus": "MIVAU (valor tasat) i INE (índex de preus de l'habitatge)",
+        "Províncies": "MIVAU (habitatges iniciats, qualificacions d'HPO i preu de l'habitatge lliure, valor tasat); INE (compravendes d'habitatge, població i llars)",
     },
     "Catalunya": {
         "Mercat laboral": "EPA (INE) (població ocupada i ocupació del sector de la construcció); IDESCAT a partir de les xifres "
@@ -526,7 +529,7 @@ FONTS_INDICADORS = {
         "Mercat hipotecari": "INE",
     },
     # Catalunya (sector residencial), Províncies i àmbits, Comarques, Municipis i Districtes.
-    "Territori": {"Venda": _FONT_AGENCIA, "Lloguer": _FONT_INCASOL},
+    "Territori": {"Venda": _FONT_AGENCIA, "Lloguer": _FONT_INCASOL, "Demografia": "INE (població empadronada)"},
     "Municipis": {
         "Altres indicadors": "IDESCAT (població, naixements i matrimonis, base imposable de l'IRPF, IBI, pensionistes, "
                              "parc de vehicles, residus i mercat laboral); Cens 2021 (INE) (llars i parc d'habitatges); "
@@ -1083,6 +1086,61 @@ def _header_footer_minimal(canvas, doc):
     canvas.rect(0, 0, doc.pagesize[0], doc.pagesize[1], stroke=0, fill=1)
     canvas.restoreState()
 
+# ---- Targetes d'indicadors de l'informe del municipi, agrupades per temes ---------------------------------------------
+# Ordre dels grups: primer el mercat (el més propi de l'APCE) i després el perfil del municipi. Cada regla és una funció del
+# text base de l'etiqueta (en minúscules i sense l'any final "(2026)"): la primera que s'acompleix decideix el grup. Una etiqueta
+# que no encaixi en cap va a "Altres indicadors" (no hauria de passar: ho comprova l'auditoria del PDF).
+GRUPS_KPI = [
+    ("Producció d'habitatge", lambda b: b.startswith(("habitatges iniciats", "iniciats ", "acabats ", "qualificacions "))
+        or (b.startswith("habitatges acabats") and "10 anys" not in b)),
+    ("Compravendes", lambda b: b.startswith("compravendes")),
+    ("Preus i superfície", lambda b: b.startswith("preu €/m²") or (b.startswith("superfície mitjana") and "construït" in b)),
+    ("Lloguer", lambda b: b.startswith(("contractes de lloguer", "renda mitjana lloguer", "esforç de lloguer"))),
+    ("Esforç i accessibilitat", lambda b: b.startswith("esforç de compra")),
+    ("Oferta i saldo d'obra nova", lambda b: b.startswith(("habitatges nous en oferta", "saldo d'obra nova")) or "10 anys" in b),
+    ("Parc d'habitatge (Cens 2021)", lambda b: b.startswith(("habitatges en propietat", "habitatges principals", "habitatges no principals",
+        "habitatges en lloguer", "edat mitjana habitatges", "superfície mitjana (m²)", "població amb educació superior"))),
+    ("Mobilitat residencial", lambda b: b.startswith(("immigració", "emigració"))),
+    ("Mercat laboral", lambda b: b.startswith(("afiliats a la seguretat social", "atur registrat", "població activa", "població ocupada",
+        "població desocupada", "població inactiva"))),
+    ("Economia i renda", lambda b: b.startswith(("renda neta", "base imposable", "nombre de pensionistes", "parc total de vehicles", "residus municipals"))),
+    ("Demografia", lambda b: b.startswith(("població", "nombre de naixements", "naixements", "nombre de matrimonis", "nupcialitat",
+        "grandària"))),
+]
+
+
+# Ordre de les targetes dins d'alguns grups (prefixos del text base; les que no hi surten van al final, en l'ordre d'arribada).
+ORDRE_DINS_GRUP = {
+    "Oferta i saldo d'obra nova": ["habitatges nous en oferta", "habitatges nous en oferta per", "habitatges nous en oferta (var", "habitatges acabats",
+                                   "saldo d'obra nova (% de la", "saldo d'obra nova (% dels"],
+    "Lloguer": ["contractes de lloguer", "contractes de lloguer (%", "renda mitjana lloguer", "esforç de lloguer"],
+    "Mercat laboral": ["afiliats a la seguretat social – total", "afiliats a la seguretat social – agricultura", "afiliats a la seguretat social – indústria",
+                       "afiliats a la seguretat social – construcció", "afiliats a la seguretat social – serveis", "atur registrat –", "atur registrat (",
+                       "població activa", "població ocupada", "població desocupada", "població inactiva"],
+    "Economia i renda": ["renda neta per llar", "renda neta per persona", "base imposable", "nombre de pensionistes", "parc total de vehicles", "residus municipals"],
+    "Demografia": ["població (últim any)", "població nacional", "població estrangera", "població 25–34", "població 35–44", "nombre de naixements", "naixements (",
+                   "nombre de matrimonis", "nupcialitat", "grandària de la llar més", "grandària mitjana"],
+}
+
+
+def agrupa_kpis(kpis):
+    """[(nom del grup, [(etiqueta, valor, variació), ...]), ...] segons GRUPS_KPI, mantenint l'ordre d'arribada dins de
+    cada grup i sense cap grup buit."""
+    grups = {nom: [] for nom, _ in GRUPS_KPI}
+    grups["Altres indicadors"] = []
+    for k in kpis:
+        base = re.sub(r"\s*\((?:19|20)\d{2}\)\s*$", "", str(k[0]).strip().lower())
+        nom = next((n for n, regla in GRUPS_KPI if regla(base)), "Altres indicadors")
+        grups[nom].append(k)
+    def _ordre(nom, k):
+        base = re.sub(r"\s*\((?:19|20)\d{2}\)\s*$", "", str(k[0]).strip().lower())
+        pref = ORDRE_DINS_GRUP.get(nom, [])
+        # el prefix més llarg que coincideix (així "habitatges nous en oferta per 1.000 hab." no cau al prefix més curt)
+        coincidencies = [(len(p), i) for i, p in enumerate(pref) if base.startswith(p)]
+        return max(coincidencies)[1] if coincidencies else len(pref)
+    return [(n, sorted(v, key=lambda k: _ordre(n, k))) for n, v in grups.items() if v]
+
+
 def build_location_pdf_ordered(
     location_name: str,
     kpis: List[Tuple[str, str, Optional[str]]],
@@ -1127,6 +1185,11 @@ def build_location_pdf_ordered(
         name="SectionBand", parent=styles["Heading2"], fontSize=14, leading=16,
         textColor=_hex_to_rl("#ffffff"), backColor=_hex_to_rl(CSS_COLORS["primary"]),
         leftIndent=0, rightIndent=0, spaceBefore=8, spaceAfter=6, alignment=0
+    ))
+    styles.add(ParagraphStyle(
+        name="KPIBand", parent=styles["Heading2"], fontSize=11, leading=13,
+        textColor=_hex_to_rl("#ffffff"), backColor=_hex_to_rl(CSS_COLORS["primary"]),
+        leftIndent=0, rightIndent=0, spaceBefore=7, spaceAfter=4, alignment=0, borderPadding=(2, 6, 2, 6)
     ))
     story = []
 
@@ -1272,36 +1335,40 @@ def build_location_pdf_ordered(
     story.append(Paragraph(f"Darreres dades dels indicadors socioeconòmics i del mercat residencial a {location_name}", styles["Section"]))
 
     if kpis and len(kpis) > 0:
-        # Cada KPI es mostra com una petita targeta de dues línies: etiqueta a sobre
-        # (petita, en majúscules) i valor destacat a sota (amb la variació de color si n'hi ha).
-        kpi_paragraphs = []
-        for label, val, delta in kpis:
-            label_html = f'<font size="9" color="{CSS_COLORS["brand_dark"]}"><b>{label.upper()}</b></font>'
-            value_html = f'<font size="15" color="{CSS_COLORS["text"]}"><b>{val}</b></font>'
-            delta_html = (" " + _delta_fmt(delta)) if delta else ""
-            kpi_paragraphs.append(Paragraph(f"{label_html}<br/>{value_html}{delta_html}", styles["KPICard"]))
-
-        # Graella de 3 columnes (millor aprofitament de l'amplada panoràmica que les
-        # antigues 2 columnes), omplerta per files en l'ordre natural de lectura.
-        n = len(kpi_paragraphs)
-        ncols = 3
-        nrows = (n + ncols - 1) // ncols
-        while len(kpi_paragraphs) < nrows * ncols:
-            kpi_paragraphs.append(Paragraph("", styles["KPICard"]))
-        kpi_data = [kpi_paragraphs[r*ncols:(r+1)*ncols] for r in range(nrows)]
-
-        kpi_tbl = Table(kpi_data, colWidths=[doc.width/ncols]*ncols, rowHeights=1.35*cm)
-        kpi_tbl.setStyle(TableStyle([
-            ('BACKGROUND', (0,0), (-1,-1), _hex_to_rl(CSS_COLORS["accent"])),
-            ('BOX', (0,0), (-1,-1), 0.5, _hex_to_rl(CSS_COLORS["bg"])),
-            ('INNERGRID', (0,0), (-1,-1), 2, _hex_to_rl(CSS_COLORS["bg"])),
-            ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
-            ('LEFTPADDING', (0,0), (-1,-1), 8),
-            ('RIGHTPADDING', (0,0), (-1,-1), 8),
-            ('TOPPADDING', (0,0), (-1,-1), 6),
-            ('BOTTOMPADDING', (0,0), (-1,-1), 6),
-        ]))
-        story.append(kpi_tbl)
+        # Cada KPI és una petita targeta de dues línies: etiqueta a sobre (petita, en majúscules) i valor destacat a sota (amb la
+        # variació de color si n'hi ha). Les targetes van agrupades per temes (GRUPS_KPI): una banda amb el nom del grup i, a sota,
+        # la seva graella de 4 columnes. Cada grup va sencer a una pàgina (KeepTogether), de manera que el bloc ocupa les pàgines
+        # que calguin (2, 3 i, si cal, 4) sense deixar una banda separada de les seves targetes.
+        ncols, _fl, _fv, _hmin, _pad = 4, 8, 13, 1.0, 4
+        _ample_col = doc.width / ncols
+        for nom_grup, items_grup in agrupa_kpis(kpis):
+            paragrafs = []
+            for label, val, delta in items_grup:
+                label_html = f'<font size="{_fl}" color="{CSS_COLORS["brand_dark"]}"><b>{label.upper()}</b></font>'
+                value_html = f'<font size="{_fv}" color="{CSS_COLORS["text"]}"><b>{val}</b></font>'
+                delta_html = (" " + _delta_fmt(delta)) if delta else ""
+                paragrafs.append(Paragraph(f"{label_html}<br/>{value_html}{delta_html}", styles["KPICard"]))
+            nrows = (len(paragrafs) + ncols - 1) // ncols
+            n_plenes = len(paragrafs)
+            while len(paragrafs) < nrows * ncols:
+                paragrafs.append(Paragraph("", styles["KPICard"]))
+            kpi_data = [paragrafs[r*ncols:(r+1)*ncols] for r in range(nrows)]
+            # L'alçada de cada fila es calcula amb el text ja partit, perquè cap etiqueta llarga quedi tallada.
+            _alcades = [max(_hmin * cm, max(p.wrap(_ample_col - 16, 1000)[1] for p in fila) + 2 * _pad) for fila in kpi_data]
+            kpi_tbl = Table(kpi_data, colWidths=[_ample_col]*ncols, rowHeights=_alcades)
+            kpi_tbl.setStyle(TableStyle([
+                ('BACKGROUND', (0,0), (-1,-1), _hex_to_rl(CSS_COLORS["accent"])),
+                ('BOX', (0,0), (-1,-1), 0.5, _hex_to_rl(CSS_COLORS["bg"])),
+                ('INNERGRID', (0,0), (-1,-1), 2, _hex_to_rl(CSS_COLORS["bg"])),
+                ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
+                ('LEFTPADDING', (0,0), (-1,-1), 8),
+                ('RIGHTPADDING', (0,0), (-1,-1), 8),
+                ('TOPPADDING', (0,0), (-1,-1), _pad),
+                ('BOTTOMPADDING', (0,0), (-1,-1), _pad),
+            ] + [('BACKGROUND', (j % ncols, j // ncols), (j % ncols, j // ncols), _hex_to_rl(CSS_COLORS["bg"]))
+                 for j in range(n_plenes, nrows * ncols)]))
+            banda = Paragraph(nom_grup, styles["KPIBand"])
+            story.append(KeepTogether([banda, kpi_tbl]))
 
     else:
         story.append(Paragraph("No hi ha KPIs disponibles.", styles["Small"]))
@@ -1471,6 +1538,83 @@ def _log_pdf():
         pass
 
 
+# ---- Indicadors addicionals de l'informe del municipi ---------------------------------------------------------------
+# Fitxer amb els indicadors vigents (nov. 2026) de 212 municipis (els de més de 5.000 habitants). S'enllaça pel codi INE
+# i només es fa servir per ampliar la llista de targetes de les pàgines 2 i 3 del PDF: si un municipi no hi és, l'informe
+# queda exactament com abans.
+INDICADORS_MUNICIPI_FILE = "Resources/JSON/indicadors_municipi_2026-11.json"
+
+
+@st.cache_data(show_spinner=False)
+def carrega_indicadors_municipi():
+    """Taula d'indicadors addicionals indexada pel codi INE (enter); buida si el fitxer no hi és."""
+    try:
+        with open(INDICADORS_MUNICIPI_FILE, encoding="utf-8") as f:
+            taula = pd.DataFrame(json.load(f))
+        taula["codi_ine"] = pd.to_numeric(taula["codi_ine"], errors="coerce")   # al fitxer és text, amb o sense zero inicial
+        return taula.dropna(subset=["codi_ine"]).astype({"codi_ine": int}).set_index("codi_ine")
+    except Exception:
+        return pd.DataFrame()
+
+
+def _num_ca(v, decimals=1, sufix="", signe=False):
+    """Número amb format català (milers amb punt, decimals amb coma)."""
+    txt = f"{float(v):{'+' if signe else ''},.{decimals}f}"
+    return txt.replace(",", "\x00").replace(".", ",").replace("\x00", ".") + sufix
+
+
+# (columna del fitxer, etiqueta de la targeta, decimals, sufix, amb signe?)
+_INDICADORS_ADDICIONALS = [
+    # Demogràfic i mobilitat
+    ("pes_25_35_pct", "Població 25–34 anys (% del total)", 1, "%", False),
+    ("pes_35_44_pct", "Població 35–44 anys (% del total)", 1, "%", False),
+    ("naixements_pob_pct", "Naixements (% de la població)", 1, "%", False),
+    ("nupcialitat_pob_pct", "Nupcialitat (% de la població)", 1, "%", False),
+    ("immigracio_interior_pob_pct", "Immigració interior (% població)", 1, "%", False),
+    ("immigracio_exterior_pob_pct", "Immigració exterior (% població)", 1, "%", False),
+    ("emigracio_interior_pob_pct", "Emigració interior (% població)", 1, "%", False),
+    ("emigracio_exterior_pob_pct", "Emigració exterior (% població)", 1, "%", False),
+    # Socioeconòmic i esforç
+    ("atur_pob_pct", "Atur registrat (% de la població)", 1, "%", False),
+    ("renda_neta_persona", "Renda neta per persona", 0, " €", False),
+    ("esforc_transaccio_pct", "Esforç de compra (preu de transacció)", 1, "%", False),
+    ("esforc_oferta_pct", "Esforç de compra (obra nova en oferta)", 1, "%", False),
+    ("esforc_lloguer_pct", "Esforç de lloguer", 1, "%", False),
+    ("diferencial_esforc_transaccio_lloguer", "Esforç de compra – esforç de lloguer", 1, " p.p.", True),
+    # Activitat del mercat i cens
+    ("transaccions_obra_nova_pob_1000", "Compravendes nou per 1.000 hab.", 2, "", False),
+    ("transaccions_segona_ma_pob_1000", "Compravendes segona mà per 1.000 hab.", 2, "", False),
+    ("contractes_lloguer_pob_pct", "Contractes de lloguer (% de la població)", 1, "%", False),
+    ("habitatges_finalitzats", "Habitatges acabats (últims 10 anys)", 0, "", False),
+    ("estoc_estimat_obra_nova", "Saldo d'obra nova (% de la població)", 1, "%", True),
+    ("pes_estoc_habitatge_construit_pct", "Saldo d'obra nova (% dels acabats)", 1, "%", True),
+    ("habitatges_en_oferta_abs", "Habitatges nous en oferta", 0, "", False),
+    ("habitatges_en_oferta_pob_1000", "Habitatges nous en oferta per 1.000 hab.", 2, "", False),
+    ("habitatges_en_oferta_variacio_pct", "Habitatges nous en oferta (var. anual)", 1, "%", True),
+    ("pct_educacio_superior_c21", "Població amb educació superior (2021)", 1, "%", False),
+]
+
+
+def kpis_addicionals_municipi(selected_mun, kpis_existents=()):
+    """Targetes (etiqueta, valor, variació) dels indicadors addicionals d'un municipi, en el mateix ordre que el fitxer.
+    No repeteix cap etiqueta que ja hi sigui i omet els indicadors sense dada. Llista buida si el municipi no hi és."""
+    taula = carrega_indicadors_municipi()
+    if taula.empty:
+        return []
+    fila_codi = maestro_mun.loc[maestro_mun["Municipi"] == selected_mun, "Codi"]
+    if fila_codi.empty or int(fila_codi.iloc[0]) not in taula.index:
+        return []
+    fila = taula.loc[int(fila_codi.iloc[0])]
+    ja_hi_son = {k[0] for k in kpis_existents}
+    targetes = []
+    for columna, etiqueta, decimals, sufix, signe in _INDICADORS_ADDICIONALS:
+        valor = fila.get(columna)
+        if etiqueta in ja_hi_son or valor is None or pd.isna(valor):
+            continue
+        targetes.append((etiqueta, _num_ca(valor, decimals, sufix, signe), None))
+    return targetes
+
+
 def generar_pdf_municipi_tot(
     selected_mun: str,
     # --- Producció
@@ -1525,7 +1669,7 @@ def generar_pdf_municipi_tot(
     def _kpi_cens(valor, sufix="", decimals=1):
         # El cens de l'INE només existeix del 2021. Un municipi sense dada surt com a
         # "No disponible", igual que a les targetes de la web, no "nan%".
-        return f"{float(valor):.{decimals}f}{sufix}" if pd.notna(valor) else "No disponible"
+        return f"{float(valor):.{decimals}f}".replace(".", ",") + sufix if pd.notna(valor) else "No disponible"
 
     def _any_en_curs_publicat(col_raw):
         """L'any en curs, si la FONT ja n'ha publicat prou trimestres (None si no).
@@ -1715,9 +1859,9 @@ def generar_pdf_municipi_tot(
                     if fmt == "int":
                         val_str = f"{int(round(val)):,}".replace(",", ".")
                     elif fmt == "float1":
-                        val_str = f"{float(val):.1f}"
+                        val_str = f"{float(val):.1f}".replace(".", ",")
                     elif fmt == "float2":
-                        val_str = f"{float(val):.2f}"
+                        val_str = f"{float(val):.2f}".replace(".", ",")
                     else:
                         val_str = str(val)
                     kpis_pdf.append((label, val_str, None))
@@ -2455,22 +2599,12 @@ def generar_pdf_municipi_tot(
         except Exception:
             _log_pdf()
 
-    # "Fitxa de demanda potencial": mòdul independent i autocontingut
-    # (fitxes_demanda_potencial.py), afegit el 2026-08-13. A diferència dels dos
-    # menús, aquest bloc s'executa sempre que es genera un PDF, així que aquí cal
-    # la condició explícita perquè la fitxa no surti a l'informe a producció. Si el
-    # mòdul o les seves dades no hi són, el try/except evita que trenqui el PDF.
-    if SECCIONS_EN_PROVES:
-        try:
-            import fitxes_demanda_potencial as fitxa_dp
-            if fitxa_dp.disponible(selected_mun):
-                items_fitxa = [("table", (titol, df)) for titol, df in fitxa_dp.blocs_dataframes(selected_mun)]
-                if items_fitxa:
-                    items_fitxa.append(("text", fitxa_dp.text_metodologia()))
-                    sections.append(("Fitxa de demanda potencial d'habitatge", items_fitxa))
-        except Exception:
-            _log_pdf()
-
+    # (La fitxa de demanda potencial no va al PDF: es mostra només a la web, a Municipis.)
+    # Indicadors addicionals (municipis amb dada): s'afegeixen al final de la llista de targetes de les pàgines 2 i 3.
+    try:
+        kpis_pdf.extend(kpis_addicionals_municipi(selected_mun, kpis_pdf))
+    except Exception:
+        _log_pdf()
 
     # ==========================
     # 3) Construir y descargar PDF
@@ -2481,12 +2615,18 @@ def generar_pdf_municipi_tot(
             kpis=kpis_pdf,
             sections=sections
         )
+        _mida = len(pdf_bytes) / (1024 * 1024)
+        _mida_txt = f"{_mida:.1f}".replace(".", ",") + " MB" if _mida >= 1 else f"{len(pdf_bytes) / 1024:.0f} KB"
+        st.markdown(
+            f'<div class="informe-llest"><span class="informe-llest-icona">✔</span>'
+            f'<span><b>Informe llest</b> · {selected_mun}<br><small>PDF · {_mida_txt}</small></span></div>',
+            unsafe_allow_html=True,
+        )
         st.download_button(
-            label=f"Descarregar informe de mercat — {selected_mun}",
+            label="⬇ Descarregar el PDF",
             data=pdf_bytes,
             file_name=f"Informe_{selected_mun}_{datetime.now():%Y%m%d}.pdf",
             mime="application/pdf",
-            use_container_width=True
         )
     except Exception as e:
         st.warning(f"No s'ha pogut generar el PDF per a {selected_mun}: {e}")
@@ -2584,14 +2724,6 @@ st.markdown('<div id="dalt"></div>', unsafe_allow_html=True)
 def _on_theme_toggle():
     st.session_state["theme"] = "dark" if st.session_state["_theme_switch"] else "light"
 
-st.markdown('<div class="theme-toggle-anchor"></div>', unsafe_allow_html=True)
-st.toggle(
-    "🌙",
-    value=(st.session_state["theme"] == "dark"),
-    key="_theme_switch",
-    on_change=_on_theme_toggle,
-    help="Mode clar / fosc",
-)
 
 with open(LOGO_APCE_WEB, "rb") as f:
     data_uri = base64.b64encode(f.read()).decode("utf-8")
@@ -2610,9 +2742,21 @@ markdown = f"""
 # (vora + fons + ombra), no dos elements solts un al costat de l'altre.
 st.markdown('<div class="header-card-anchor"></div>', unsafe_allow_html=True)
 with st.container(border=True):
-    logo_col, menu_col = st.columns([1, 3], vertical_alignment="center")
+    # Tres zones iguals a banda i banda perquè el menú quedi al centre exacte de la targeta: logo, menú i interruptor clar/fosc.
+    logo_col, menu_col, tema_col = st.columns([1, 4, 1], vertical_alignment="center")
     with logo_col:
         st.markdown(markdown, unsafe_allow_html=True)
+    with tema_col:
+        # Interruptor clar/fosc dins de la targeta, a l'extrem dret (abans flotava sobre la targeta i hi deixava una franja
+        # buida a dalt). L'àncora buida permet que el CSS trobi i estilitzi NOMÉS aquest widget.
+        st.markdown('<div class="theme-toggle-anchor"></div>', unsafe_allow_html=True)
+        st.toggle(
+            "🌙",
+            value=(st.session_state["theme"] == "dark"),
+            key="_theme_switch",
+            on_change=_on_theme_toggle,
+            help="Mode clar / fosc",
+        )
     with menu_col:
         # Menú de navegació: un st.radio horitzontal estilitzat com a barra de pestanyes
         # (l'aspecte i el responsive es defineixen a main.css, secció "MENÚ DE NAVEGACIÓ").
@@ -3718,6 +3862,125 @@ def _url_pdf_obert(ruta, clau):
         return None
 
 
+# Fitxes de demanda potencial d'habitatge (versió remasteritzada): una pàgina HTML autocontinguda
+# per municipi (sense scripts ni recursos externs), copiada tal com surt del procés de l'estudi
+# a Resources/fitxes_demanda/<codi INE>.html. Per refrescar-les n'hi ha prou de tornar a copiar-les.
+FITXES_DEMANDA_DIR = Path(__file__).resolve().parent / "Resources" / "fitxes_demanda"
+
+
+@st.cache_data(show_spinner=False)
+def carrega_fitxa_demanda(municipi):
+    """HTML de la fitxa de demanda potencial del municipi (nom del maestre), o None si no en té.
+    Es busca pel codi INE del maestre, no pel nom."""
+    try:
+        codi = pd.to_numeric(maestro_mun.loc[maestro_mun["Municipi"] == municipi, "Codi"], errors="coerce").dropna()
+        if codi.empty:
+            return None
+        ruta = FITXES_DEMANDA_DIR / f"{int(codi.iloc[0])}.html"
+        return ruta.read_text(encoding="utf-8") if ruta.exists() else None
+    except Exception:
+        return None
+
+
+# Colors de la fitxa en origen (paleta turquesa de l'informe) -> paleta de la web, per mode.
+# Es canvien en carregar-la: els fitxers de Resources/fitxes_demanda es queden tal com surten
+# de l'estudi. Intensitat alta = el color de marca, mitjana = l'accent, moderada = el tint clar.
+_FITXA_DEMANDA_PALETES = {
+    "light": {
+        "alta": "#C1571E", "mitjana": "#E3A94C", "moderada": "#F3DEC4", "text_fosc": "#34231A",
+        "pagina": "#FDF9F2", "targeta": "#FFFFFF", "text": "#34231A", "text_suau": "#6B5547",
+        "linia": "rgba(193,87,30,.22)", "linia_suau": "rgba(193,87,30,.12)", "ombra": "rgba(0,0,0,.08)",
+        "anell": "rgba(193,87,30,.45)", "text_alta": "#FFFFFF",
+    },
+    "dark": {
+        "alta": "#E0975A", "mitjana": "#A8672F", "moderada": "#4A3322", "text_fosc": "#F2E6D8",
+        "pagina": "#17130F", "targeta": "#251D16", "text": "#F2E6D8", "text_suau": "#C9B7A4",
+        "linia": "rgba(224,151,90,.34)", "linia_suau": "rgba(224,151,90,.16)", "ombra": "rgba(0,0,0,.45)",
+        "anell": "rgba(224,151,90,.55)", "text_alta": "#1A120B",
+    },
+}
+
+
+def adapta_fitxa_demanda(html, dark=False):
+    """La fitxa amb els colors i el fons de la web (clar o fosc) en lloc de la paleta turquesa i el
+    fons gris de l'informe. Canvia els colors i afegeix un full d'estil al final; no toca el text."""
+    p = _FITXA_DEMANDA_PALETES["dark" if dark else "light"]
+    # Nom de la font de l'oferta: a la web és l'Estudi d'Oferta d'obra nova de l'APCE, no "Atlas"
+    # ("L'oferta d'obra nova (Atlas) hi consta per a…" i "(Atlas, període més recent)").
+    html = html.replace("(Atlas", "(Estudi d'Oferta d'obra nova APCE")
+    # Peu de la fitxa ("…rèplica de la metodologia de l'informe APCE/Diputació de Barcelona (2014)"):
+    # a la web no hi va.
+    html = re.sub(r'<div class="peu">.*?</div>\s*', "", html, flags=re.S)
+    # Caselles de resum: fons i color del text van junts a l'estil en línia.
+    html = html.replace("background:#226A70; color:#FFFFFF;", f"background:{p['alta']}; color:{p['text_alta']};")
+    html = html.replace("background:#65C8D0; color:#0B3A3E;", f"background:{p['mitjana']}; color:{p['text_fosc'] if not dark else '#FFFFFF'};")
+    html = html.replace("background:#A8DDE2; color:#0B3A3E;", f"background:{p['moderada']}; color:{p['text_fosc']};")
+    # Cercles de semàfor, marca "(−)" i la resta de menys-usos del mateix color.
+    for orig, nou in (("#226A70", p["alta"]), ("#65C8D0", p["mitjana"]), ("#A8DDE2", p["moderada"]),
+                      ("#435254", p["text_suau"]), ("#5C6E71", p["text_suau"]), ("#616161", p["text_suau"]),
+                      ("rgba(34,106,112,.45)", p["anell"])):
+        html = html.replace(orig, nou)
+    css = (
+        "<style>"
+        f"html{{color-scheme:{'dark' if dark else 'light'};}}"
+        f"body{{background:{p['pagina']} !important;color:{p['text']} !important;padding:0 !important;"
+        "font-family:'Source Sans Pro','Segoe UI',Arial,sans-serif !important;}"
+        f".contenidor{{background:{p['targeta']} !important;box-shadow:0 1px 4px {p['ombra']} !important;"
+        f"border:1px solid {p['linia']};}}"
+        f"h1,h2{{color:{p['text']} !important;}}"
+        f"h2{{border-bottom:2px solid {p['linia']} !important;}}"
+        f"td{{border-bottom:1px solid {p['linia_suau']} !important;}}"
+        f"td.etiqueta{{color:{p['text']} !important;}}"
+        f".subtitol,.peu,td.sense-dada,tr.capcalera-comparativa td.valor{{color:{p['text_suau']} !important;}}"
+        f"tr.subapartat td{{color:{p['text_suau']} !important;border-bottom:1px solid {p['linia']} !important;}}"
+        f"tr.capcalera-comparativa td.valor{{border-bottom:2px solid {p['linia']} !important;}}"
+        f".cercle-semafor{{box-shadow:inset 0 0 0 1px {p['anell']} !important;}}"
+        "</style>"
+    )
+    return html + css
+
+
+def mostra_intro_fitxa_demanda():
+    """Context de la fitxa, abans d'ella: què mesura l'índex i quins municipis inclou. Text de la
+    presentació (apartats 1.1 i 1.2) de l'informe d'indicadors de demanda potencial d'habitatge."""
+    st.markdown(
+        """
+<div class="intro-fitxa-demanda">
+<h4>Què mesura l'índex de demanda potencial d'habitatge</h4>
+<p>L'índex resumeix en una sola xifra la informació de 16 indicadors de cada municipi i respon a una
+pregunta concreta: <strong>on es donen avui més condicions perquè la demanda d'habitatge es materialitzi i,
+per tant, perquè la demanda absorbeixi l'habitatge nou que s'hi promogui?</strong> Per això mesura posicions
+relatives: un valor positiu situa el municipi per sobre de la mitjana dels 212 analitzats i un de negatiu,
+per sota. Els municipis es classifiquen en tres nivells d'intensitat de demanda potencial: alta o moderada,
+quan queden a 0,25 punts de l'índex o més per sobre o per sota de la mitjana, i mitjana, en la resta.</p>
+<p>Aquests nivells expressen una posició relativa de com és de propícia la promoció en aquell municipi i no
+una mesura quantificable de la necessitat d'habitatge, que és present en tots els municipis analitzats
+després de diversos anys amb una producció per sota de les necessitats. Una intensitat moderada, per tant,
+no vol dir que hi sobri habitatge, sinó que, comparativament, hi concorren menys factors que en facilitin
+l'absorció. Finalment, en ser una mesura relativa, serveix per comparar municipis en un moment concret, però
+no per seguir-ne l'evolució.</p>
+<p>L'anàlisi inclou els <strong>212 municipis de més de 5.000 habitants</strong> d'un total de 947 municipis de
+Catalunya: representen el 22% dels municipis, però hi viu el 90% de la població.</p>
+</div>
+""",
+        unsafe_allow_html=True,
+    )
+
+
+def mostra_fitxa_demanda(html):
+    """Mostra la fitxa en un iframe que s'ajusta sol a l'alçada del contingut (les fitxes no en
+    porten script; l'ajust l'afegeix aquest embolcall). Si el navegador no deixa accedir a
+    l'iframe, queda l'alçada fixa amb desplaçament."""
+    html = adapta_fitxa_demanda(html, dark=st.session_state.get("theme") == "dark")
+    ajust = (
+        "<script>(function(){try{var f=window.frameElement;if(!f)return;"
+        "function h(){f.style.height=(document.documentElement.scrollHeight+2)+'px';}"
+        "h();window.addEventListener('load',h);window.addEventListener('resize',h);"
+        "new ResizeObserver(h).observe(document.body);}catch(e){}})();</script>"
+    )
+    components.html(html + ajust, height=2200, scrolling=True)
+
+
 @st.cache_data(show_spinner=False)
 def _targeta_miniatura(url, img, text, alt):
     """Targeta d'un document (informe sectorial, nota de conjuntura): la miniatura de la
@@ -4546,6 +4809,113 @@ def load_shp(p):
 load_shp = auto_spinner(load_shp)
 shapefile_mun = load_shp(SHAPEFILE_MUN)
 
+# ---- Mapa d'Espanya per províncies ------------------------------------------------------------
+# Les 50 províncies amb codi INE (Resources/JSON/provincies_espanya.geojson: les de
+# Z:/ESTUDIS/Dades/Scripts/Shapefiles/Provincias.geojson simplificades a ~1 km; sense Ceuta ni
+# Melilla, que no hi són a la font). Les sèries provincials de DT_terr_y porten el nom segons cada
+# font (MIVAU, INE, Foment) i s'enllacen amb el codi per nom normalitzat + àlies.
+SHAPEFILE_PROV = "Resources/JSON/provincies_espanya.geojson"
+
+_PROV_ES_NOMS = {
+    1: "Alava", 2: "Albacete", 3: "Alicante", 4: "Almeria", 5: "Avila", 6: "Badajoz", 7: "Balears", 8: "Barcelona",
+    9: "Burgos", 10: "Caceres", 11: "Cadiz", 12: "Castellon", 13: "Ciudad Real", 14: "Cordoba", 15: "A Coruna",
+    16: "Cuenca", 17: "Girona", 18: "Granada", 19: "Guadalajara", 20: "Guipuzcoa", 21: "Huelva", 22: "Huesca",
+    23: "Jaen", 24: "Leon", 25: "Lleida", 26: "La Rioja", 27: "Lugo", 28: "Madrid", 29: "Malaga", 30: "Murcia",
+    31: "Navarra", 32: "Ourense", 33: "Asturias", 34: "Palencia", 35: "Las Palmas", 36: "Pontevedra", 37: "Salamanca",
+    38: "Santa Cruz de Tenerife", 39: "Cantabria", 40: "Segovia", 41: "Sevilla", 42: "Soria", 43: "Tarragona",
+    44: "Teruel", 45: "Toledo", 46: "Valencia", 47: "Valladolid", 48: "Vizcaya", 49: "Zamora", 50: "Zaragoza",
+}
+_PROV_ES_ALIES = {
+    1: ["araba/alava", "araba"], 3: ["alicante/alacant"], 7: ["balears, illes", "balears (illes)", "illes balears"],
+    12: ["castellon/castello"], 15: ["coruna, a", "coruna (a)"], 20: ["gipuzkoa"], 26: ["rioja, la", "rioja (la)"],
+    28: ["madrid, comunidad de", "madrid (comunidad de)"], 30: ["murcia, region de", "murcia (region de)"],
+    31: ["navarra, comunidad foral de", "navarra (c. foral de)", "navarra (comunidad foral de)"],
+    33: ["asturias, principado de", "asturias (principado de)", "asturias (principado de )"],
+    35: ["palmas, las", "palmas (las)"], 38: ["santa cruz tenerife"], 46: ["valencia/valencia"], 48: ["bizkaia"],
+}
+
+
+def _norm_nom_prov(nom):
+    nom = unicodedata.normalize("NFKD", str(nom)).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "", nom)
+
+
+_PROV_ES_PER_NOM = {_norm_nom_prov(n): c for c, n in _PROV_ES_NOMS.items()}
+_PROV_ES_EXACTE = set(_PROV_ES_PER_NOM)   # noms de província sense àlies
+_PROV_ES_PER_NOM.update({_norm_nom_prov(a): c for c, l in _PROV_ES_ALIES.items() for a in l})
+
+
+@st.cache_resource(show_spinner=False)
+def load_shp_prov(p):
+    s = gpd.read_file(p)
+    s["codi"] = s["codi"].astype(int)
+    return s[["codi", "nom", "geometry"]]
+shapefile_prov = load_shp_prov(SHAPEFILE_PROV)
+
+
+# Indicadors provincials d'Espanya (mapa interactiu i secció Espanya > Províncies): etiqueta ->
+# (prefix de les sèries de DT_terr_y, font). Només n'hi ha sis: són les úniques sèries que les fonts
+# publiquen per província (la resta d'indicadors d'Espanya són nacionals o per comunitat autònoma).
+PROV_ES_INDICADORS = {
+    "Habitatges iniciats": ("inivivmivau_", FONTS_INDICADORS["Espanya"]["Producció"]),
+    "Qualificacions provisionals d'HPO": ("calprov_", FONTS_INDICADORS["Espanya"]["Producció"]),
+    "Compravendes totals": ("trvivtine_", FONTS_INDICADORS["Espanya"]["Compravendes"]),
+    "Compravendes d'obra nova": ("trvivnine_", FONTS_INDICADORS["Espanya"]["Compravendes"]),
+    "Compravendes de segona mà": ("trvivsine_", FONTS_INDICADORS["Espanya"]["Compravendes"]),
+    "Preu de l'habitatge lliure per m²": ("prvivlfom_", "MIVAU (valor tasat)"),
+}
+
+
+def _prov_es_columnes(df, var_prefix):
+    """{codi INE de la província: nom de la columna de DT_terr_y} per a un prefix.
+    Als noms de l'INE, `_x` és la comunitat autònoma i `_y` la província (a les uniprovincials);
+    només es fan servir les províncies. Primer es llegeixen les columnes amb un àlies (p. ex.
+    "Madrid, Comunidad de") i després les que duen el nom de la província tal qual ("Madrid"),
+    perquè a les uniprovincials guanyi sempre la sèrie provincial si la font n'ofereix les dues."""
+    columnes = {}
+    for exacte in (False, True):
+        for col in df.columns:
+            if not col.startswith(var_prefix) or col.endswith("_x"):
+                continue
+            nom_norm = _norm_nom_prov(re.sub(r"_y$", "", col[len(var_prefix):]))
+            codi = _PROV_ES_PER_NOM.get(nom_norm)
+            if codi is not None and (nom_norm in _PROV_ES_EXACTE) == exacte:
+                columnes[codi] = col
+    return columnes
+
+
+@st.cache_data(show_spinner=False, max_entries=16)
+def serie_prov_es(_DT_terr_y, var_prefix, name_var_prefix=None):
+    """Sèrie anual de les 50 províncies d'un indicador de DT_terr_y: índex = any (enter), una
+    columna per codi INE de província. Als nivells (preus) un 0 vol dir "sense dada" i es deixa
+    buit; als recomptes un 0 és un valor (mateix criteri que les taules, vegeu _zero_es_dada)."""
+    name_var_prefix = name_var_prefix if name_var_prefix is not None else var_prefix
+    anys = pd.to_numeric(_DT_terr_y["Fecha"], errors="coerce")
+    columnes = _prov_es_columnes(_DT_terr_y, var_prefix)
+    out = pd.DataFrame(
+        {codi: pd.to_numeric(_DT_terr_y[col], errors="coerce").to_numpy() for codi, col in sorted(columnes.items())},
+        index=anys.to_numpy(),
+    )
+    out = out[out.index.notna()]
+    out.index = out.index.astype(int)
+    out.index.name = "Any"
+    if not _zero_es_dada(name_var_prefix):
+        out = out.replace(0, np.nan)
+    return out
+
+
+@st.cache_data(show_spinner=False, max_entries=64)
+def tmp_map_prov(_DT_terr_y, _shapefile_prov, var_prefix, any, name_var_prefix=None):
+    """Valor anual de cada província (50) d'un indicador de DT_terr_y, amb la mateixa forma que
+    tmp_map (columnes nom_muni, valor, valor_fmt, geometry) perquè el dibuixi el mateix mapa."""
+    serie = serie_prov_es(_DT_terr_y, var_prefix, name_var_prefix)
+    valors = serie.loc[int(any)] if int(any) in serie.index else pd.Series(dtype=float)
+    out = _shapefile_prov.copy()
+    out["valor"] = out["codi"].map(valors)
+    out["nom_muni"] = out["nom"]
+    out["valor_fmt"] = out["valor"].map(lambda x: f"{x:,.0f}".replace(",", ".") if pd.notnull(x) else "Sense dades")
+    return out
+
 @st.cache_data(show_spinner=False, max_entries=64)
 def tmp_map(_DT_mun_y, _shapefile_mun, _maestro_mun, var_prefix, any, fecha_col="Fecha", name_var_prefix=None):
     name_var_prefix = name_var_prefix if name_var_prefix is not None else var_prefix
@@ -4699,18 +5069,26 @@ def mostra_mapa_folium(html):
 
 
 @st.cache_data(show_spinner=False, max_entries=64)
-def html_mapa_municipis(_map_df, var_prefix, any, name_var, dark_mode):
-    """El mapa de municipis ja renderitzat, un sol cop per indicador, any i tema, i compartit
-    entre sessions: el segon usuari que el demana el rep sense cap càlcul. Mateix criteri de
-    clau que tmp_map, d'on surt _map_df."""
+def html_mapa_municipis(_map_df, var_prefix, any, name_var, dark_mode, ambit="Catalunya"):
+    """El mapa de municipis (o, amb ambit="Espanya", de províncies) ja renderitzat, un sol cop per
+    indicador, any, tema i àmbit, i compartit entre sessions: el segon usuari que el demana el rep
+    sense cap càlcul. Mateix criteri de clau que tmp_map, d'on surt _map_df."""
     capa = _capa_mapa_municipis(_map_df, var_prefix, any, name_var)
-    return folium_mapa_municipis(capa, any, name_var, dark_mode).get_root().render()
+    return folium_mapa_municipis(capa, any, name_var, dark_mode, ambit).get_root().render()
 
 
-def folium_mapa_municipis(capa, any, name_var, dark_mode):
+# Vista inicial i etiqueta del tooltip de cada àmbit del mapa interactiu.
+_MAPA_AMBITS = {
+    "Catalunya": {"location": [41.75, 1.65], "zoom": 8, "alies": "Municipi:"},
+    "Espanya": {"location": [39.9, -3.5], "zoom": 6, "alies": "Província:"},
+}
+
+
+def folium_mapa_municipis(capa, any, name_var, dark_mode, ambit="Catalunya"):
+    cfg = _MAPA_AMBITS[ambit]
     m = folium.Map(
-        location=[41.75, 1.65],
-        zoom_start=8,
+        location=cfg["location"],
+        zoom_start=cfg["zoom"],
         tiles=None,
         control_scale=True,
         prefer_canvas=True,
@@ -4727,7 +5105,7 @@ def folium_mapa_municipis(capa, any, name_var, dark_mode):
         name=name_var,
         tooltip=folium.GeoJsonTooltip(
             fields=["nom_muni", "valor_fmt"],
-            aliases=["Municipi:", "Valor:"],
+            aliases=[cfg["alies"], "Valor:"],
             localize=True,
             sticky=False,
         ),
@@ -4979,32 +5357,436 @@ def _viab_number_input(label, key, default, min_value=0.0, decimals=0, help=None
     st.text_input(label, key=key, help=help, on_change=_on_change, placeholder=placeholder)
     return st.session_state[val_key]
 
+_PROV_ES_PREU = "Preu de l'habitatge lliure per m²"
+
+
+def _prov_es_valors(serie, any_):
+    """Valor de les províncies un any (Series indexada per codi INE; tot NaN si l'any no hi és)."""
+    return serie.loc[any_] if any_ in serie.index else pd.Series(np.nan, index=serie.columns)
+
+
+def _prov_es_variacio(serie, any_):
+    """Variació % respecte de l'any anterior (NaN si no hi ha l'any anterior o val 0)."""
+    anterior = _prov_es_valors(serie, any_ - 1)
+    return (_prov_es_valors(serie, any_) / anterior.where(anterior > 0) - 1) * 100
+
+
+def _fmt_prov_n(v):
+    return "—" if pd.isna(v) else f"{v:,.0f}".replace(",", ".")
+
+
+def _fmt_prov_var_fletxa(v):
+    """Variació amb fletxa (▲ puja, ▼ baixa), sense color."""
+    if pd.isna(v):
+        return "—"
+    fletxa = "▲" if v > 0 else "▼" if v < 0 else "●"
+    return f"{fletxa} {abs(v):.1f}".replace(".", ",") + " %"
+
+
+def _tag_prov(clau, valor, destacat=False):
+    """Etiqueta de dues parts (concepte i valor) per sota dels gràfics de la fitxa de província; amb
+    destacat=True el valor va ple de color. L'estil és a main.css (.prov-tag)."""
+    classe = "prov-tag-v prov-tag-v-pos" if destacat else "prov-tag-v"
+    return f'<span class="prov-tag"><span class="prov-tag-k">{clau}</span><span class="{classe}">{valor}</span></span>'
+
+
+def _fmt_prov_dec(v, decimals=0):
+    """Número en format espanyol (milers amb punt, decimals amb coma)."""
+    if pd.isna(v):
+        return "—"
+    return f"{v:,.{decimals}f}".replace(",", "\x00").replace(".", ",").replace("\x00", ".")
+
+
+def _grafic_rank_es(valors, destacat, titol, decimals=0, totes=False):
+    """Rànquing d'una Series indexada per nom: les 10 primeres + el destacat (amb la seva posició si no
+    hi és) o, amb totes=True, les 50."""
+    valors = valors.dropna().sort_values(ascending=False)
+    if valors.empty:
+        return None
+    pos = valors.rank(ascending=False, method="min")
+    mostrades = list(valors.index) if totes else list(valors.index[:10])
+    if destacat in valors.index and destacat not in mostrades:
+        mostrades.append(destacat)
+    etiquetes = [c if pos[c] <= (len(valors) if totes else 10) else f"{c} (posició {int(pos[c])})" for c in mostrades]
+    fig = go.Figure(
+        data=[go.Bar(
+            x=valors[mostrades].to_numpy(), y=etiquetes, orientation="h",
+            marker=dict(color=[PLOTLY_PALETTE[1] if c == destacat else PLOTLY_PALETTE[0] for c in mostrades]),
+            text=[_fmt_prov_dec(v, decimals) for v in valors[mostrades]], textposition="outside", cliponaxis=False,
+            hovertemplate=f"%{{y}}: %{{x:,.{decimals}f}}<extra></extra>",
+        )],
+        layout=_plotly_layout(
+            titol, "", tickformat=None, height=(17 * len(mostrades) + 100) if totes else 420,
+            margin=dict(l=0, r=60, t=40, b=56), showlegend=False),
+    )
+    fig.update_yaxes(autorange="reversed", dtick=1, tickfont=dict(size=10 if totes else 11))
+    fig.update_xaxes(tickformat=f",.{decimals}f" if decimals else ",d")
+    return fig
+
+
+# Zones d'origen de la població empadronada (pobnac_*): l'espanyola és per nacionalitat; la resta, la població
+# estrangera, per zona d'origen (vegeu diccionario_variables.json de la ETL).
+_ORIGEN_DEM = [("rue", "Resta de la UE"), ("reur", "Resta d'Europa"), ("afr", "Àfrica"),
+               ("amnord", "Amèrica del Nord i Central"), ("amsud", "Amèrica del Sud"), ("asia", "Àsia i Oceania")]
+
+
+def _nom_pob(nom):
+    """El Val d'Aran és "Aran" a les sèries de població."""
+    return "Aran" if nom == "Val d'Aran" else nom
+
+
+# Llegenda al peu del gràfic, ancorada a la vora inferior de la figura (no a l'àrea de dibuix): així queda a la
+# mateixa alçada en gràfics amb eixos (barres) i sense (donut) col·locats un al costat de l'altre.
+_LLEGENDA_PEU_ES = dict(orientation="h", x=0.5, xanchor="center", yref="container", y=0, yanchor="bottom", traceorder="normal")
+
+
+def _serie_any_dt(col):
+    """Sèrie anual (índex = any enter) d'una columna de DT_terr_y; buida si la columna no hi és."""
+    if col not in DT_terr_y.columns:
+        return pd.Series(dtype=float)
+    anys = pd.to_numeric(DT_terr_y["Fecha"], errors="coerce")
+    sr = pd.Series(pd.to_numeric(DT_terr_y[col], errors="coerce").to_numpy(), index=anys.to_numpy())
+    sr = sr[sr.index.notna()]
+    sr.index = sr.index.astype(int)
+    return sr
+
+
+def _dades_demografia(nom):
+    """Població anual d'un territori català: total, de nacionalitat espanyola, estrangera (la resta) i per
+    zona d'origen. El Val d'Aran és "Aran" a les sèries de població."""
+    nom = _nom_pob(nom)
+    d = pd.DataFrame({"pob": _serie_any_dt(f"poptott_{nom}"), "esp": _serie_any_dt(f"pobnac_esp_{nom}")})
+    for codi, lab in _ORIGEN_DEM:
+        d[lab] = _serie_any_dt(f"pobnac_{codi}_{nom}")
+    d["estr"] = d["pob"] - d["esp"]
+    d["pct_estr"] = d["estr"] / d["pob"].where(d["pob"] > 0) * 100
+    d.index.name = "Any"
+    return d
+
+
+def seccio_demografia_territori(geo, any_sel):
+    """Demografia d'una província, àmbit o comarca de Catalunya: targetes, taula anual amb Excel i gràfics de
+    la població (evolució, creixement, comparació amb Catalunya) i de la població estrangera per zona d'origen."""
+    any_sel = int(any_sel)
+    d = _dades_demografia(geo)
+    cat = _dades_demografia("Catalunya")
+    if d["pob"].dropna().empty:
+        st.info(f"No hi ha dades de població de «{geo}».")
+        return
+    st.subheader(f"DEMOGRAFIA: {geo.upper()}")
+    st.markdown(f'<div class="custom-box">ANY {any_sel}</div>', unsafe_allow_html=True)
+
+    pob = d["pob"]
+    anys0 = 2015   # primer any amb població per zona d'origen: la secció (targetes, taula i gràfics) comença aquí
+    pob_y, pob_p, pob_0 = pob.get(any_sel, np.nan), pob.get(any_sel - 1, np.nan), pob.get(anys0, np.nan)
+    var_y = (pob_y / pob_p - 1) * 100 if pd.notna(pob_y) and pd.notna(pob_p) and pob_p > 0 else np.nan
+    dif_y = pob_y - pob_p if pd.notna(pob_y) and pd.notna(pob_p) else np.nan
+    acum = (pob_y / pob_0 - 1) * 100 if pd.notna(pob_y) and pd.notna(pob_0) and pob_0 > 0 else np.nan
+    pct_y, pct_p = d["pct_estr"].get(any_sel, np.nan), d["pct_estr"].get(any_sel - 1, np.nan)
+    estr_y, estr_p = d["estr"].get(any_sel, np.nan), d["estr"].get(any_sel - 1, np.nan)
+    var_estr = (estr_y / estr_p - 1) * 100 if pd.notna(estr_y) and pd.notna(estr_p) and estr_p > 0 else np.nan
+    zones = d.loc[any_sel, [lab for _c, lab in _ORIGEN_DEM]] if any_sel in d.index else pd.Series(dtype=float)
+    zones = zones.dropna()
+    zona_top = zones.idxmax() if not zones.empty and zones.sum() > 0 else None
+
+    def _nd(v, fmt):
+        return "No disponible" if pd.isna(v) else fmt.format(v)
+
+    c1, c2, c3 = st.columns((1, 1, 1))
+    with c1:
+        st_metric(label="**Població**", value=_nd(pob_y, "{:,.0f}"), delta=None if pd.isna(var_y) else f"{var_y:.1f}%")
+    with c2:
+        st_metric(label="**Creixement anual (persones)**", value=_nd(dif_y, "{:+,.0f}"), delta=None if pd.isna(var_y) else f"{var_y:.1f}%")
+    with c3:
+        st_metric(label=f"**Creixement acumulat des del {anys0}**", value=_nd(acum, "{:+.1f}%"))
+    c1, c2, c3 = st.columns((1, 1, 1))
+    with c1:
+        st_metric(label="**Població estrangera (% del total)**", value=_nd(pct_y, "{:.1f}%"), help="Població empadronada de nacionalitat no espanyola.",
+                  delta=None if pd.isna(pct_y) or pd.isna(pct_p) else f"{pct_y - pct_p:+.1f} p.p.")
+    with c2:
+        st_metric(label="**Població estrangera**", value=_nd(estr_y, "{:,.0f}"), delta=None if pd.isna(var_estr) else f"{var_estr:.1f}%",
+                  help="Població empadronada de nacionalitat no espanyola.")
+    with c3:
+        st_metric(label="**Principal zona d'origen estrangera**",
+                  value={"Amèrica del Nord i Central": "Amèrica N. i Central"}.get(zona_top, zona_top) or "No disponible",
+                  delta=None if zona_top is None else f"{100 * zones[zona_top] / zones.sum():.1f}% de l'estrangera")
+
+    # ---- Taula anual (a pantalla des del 2014; a l'Excel, tota la sèrie) ----------------------------
+    taula = pd.DataFrame({
+        "Població total": pob,
+        "Creixement anual (persones)": pob.diff(),
+        "Creixement anual (%)": (pob.pct_change(fill_method=None) * 100).round(1) + 0.0,
+        "Població de nacionalitat espanyola": d["esp"],
+        "Població estrangera": d["estr"],
+        "Població estrangera (% del total)": d["pct_estr"],
+        **{f"Estrangera: {lab}": d[lab] for _c, lab in _ORIGEN_DEM},
+    }).loc[:any_sel].T
+    taula.columns = [str(c) for c in taula.columns]
+    files_pct = ("Creixement anual (%)", "Població estrangera (% del total)")
+    visible = taula[[c for c in taula.columns if int(c) >= anys0]]
+    estil = (visible.style.format(thousands=".", decimal=",", precision=0, na_rep="—")
+             .format(thousands=".", decimal=",", precision=1, na_rep="—", subset=pd.IndexSlice[list(files_pct), :]))
+    st.markdown("")
+    st.markdown("")
+    st.markdown(estil.to_html(), unsafe_allow_html=True)
+    st.markdown(filedownload(taula, f"Demografia_{_norm_nom_prov(geo)}.xlsx", files_un_decimal=files_pct), unsafe_allow_html=True)
+
+    # ---- Gràfics --------------------------------------------------------------------------------
+    pob_df = pd.DataFrame({"Població": pob}).loc[anys0:any_sel]
+    base100 = pd.DataFrame({geo: pob / pob.get(anys0) * 100, "Catalunya": cat["pob"] / cat["pob"].get(anys0) * 100}).loc[anys0:any_sel]
+    creix = pd.DataFrame({"Creixement anual": pob.diff()}).loc[anys0:any_sel]
+    pct_df = pd.DataFrame({geo: d["pct_estr"], "Catalunya": cat["pct_estr"]}).loc[anys0:any_sel].dropna(how="all")
+    left, right = st.columns((1, 1))
+    with left:
+        st_plotly_chart(bar_plotly(pob_df, ["Població"], f"Evolució de la població · {geo}", "Habitants", anys0, any_sel), use_container_width=True, responsive=True)
+        st_plotly_chart(bar_plotly(creix, ["Creixement anual"], f"Creixement anual de la població · {geo}", "Persones", anys0, any_sel), use_container_width=True, responsive=True)
+    with right:
+        st_plotly_chart(line_plotly(base100, [geo, "Catalunya"], f"Evolució de la població (base 100 = {anys0})", "Índex", "Any"), use_container_width=True, responsive=True)
+        if not pct_df.empty:
+            fig_pct = line_plotly(pct_df, [geo, "Catalunya"], "Població estrangera (% del total)", "%", "Any")
+            fig_pct.update_yaxes(tickformat=".1f")
+            st_plotly_chart(fig_pct, use_container_width=True, responsive=True)
+
+    # Població estrangera per zona d'origen: composició al llarg dels anys i l'any triat.
+    zones_df = d[[lab for _c, lab in _ORIGEN_DEM]].loc[anys0:any_sel].dropna(how="all")
+    if not zones_df.empty:
+        left, right = st.columns((1, 1))
+        with left:
+            quota = zones_df.div(zones_df.sum(axis=1).where(zones_df.sum(axis=1) > 0), axis=0) * 100
+            fig_z = go.Figure(
+                data=[go.Bar(x=quota.index, y=quota[lab], name=lab, marker=dict(color=PLOTLY_PALETTE[i % len(PLOTLY_PALETTE)]),
+                             hovertemplate="%{x}: %{y:.1f} %<extra>" + lab + "</extra>")
+                      for i, lab in enumerate(quota.columns)],
+                layout=_plotly_layout(f"Població estrangera per zona d'origen (%) · {geo}", "% de la població estrangera",
+                                      title_x="Any", tickformat=".0f", barmode="stack",
+                                      legend=_LLEGENDA_PEU_ES, margin=dict(l=0, r=10, t=40, b=130), height=470))
+            fig_z.update_yaxes(range=[0, 100], ticksuffix=" %")
+            st_plotly_chart(fig_z, use_container_width=True, responsive=True)
+        with right:
+            if not zones.empty and zones.sum() > 0:
+                fig_d = go.Figure(
+                    data=[go.Pie(labels=list(zones.index), values=zones.to_numpy(), hole=0.5, sort=False,
+                                 marker=dict(colors=PLOTLY_PALETTE[:len(zones)]))],
+                    layout=_plotly_layout(f"Població estrangera per zona d'origen · {any_sel}", "", tickformat=None,
+                                          legend=_LLEGENDA_PEU_ES, margin=dict(l=0, r=10, t=40, b=130), height=470))
+                st_plotly_chart(fig_d, use_container_width=True, responsive=True)
+
+
+def _ajusta_evolucio_es(fig, height=420):
+    """Gràfic d'evolució d'una fila de tres columnes: mateixa alçada i marges que els rànquings (àrees de
+    dibuix alineades), sense títols d'eix (l'indicador ja és al títol de la fila) i amb la llegenda sota."""
+    multi = len(fig.data) > 1
+    fig.update_layout(height=height, margin=dict(l=0, r=10, t=40, b=56), showlegend=multi,
+                      legend=dict(orientation="h", x=0, y=-0.13))
+    fig.update_xaxes(title=None)
+    fig.update_yaxes(title=None)
+    return fig
+
+
+def seccio_provincies_espanya(any_sel, nom_fx):
+    """Espanya > Províncies: els indicadors d'una província (la que es tria a dalt) amb la mateixa
+    estructura que la resta de pestanyes -- targetes (3x2), taula anual -- i, a sota, una fila per
+    indicador amb tres gràfics: l'evolució de la província i el rànquing entre les 50 províncies en valor
+    absolut i per 1.000 habitants. Hi ha sis sèries provincials (PROV_ES_INDICADORS). El mapa de totes
+    les províncies és al Mapa interactiu."""
+    any_sel = int(any_sel)
+    noms = shapefile_prov.set_index("codi")["nom"]
+    codi_fx = int(noms.index[noms == nom_fx][0])
+    labels = list(PROV_ES_INDICADORS.keys())
+    series = {lab: serie_prov_es(DT_terr_y, pre, lab) for lab, (pre, _font) in PROV_ES_INDICADORS.items()}
+    # Població (INE, estimació contínua) i llars (INE, Enquesta Contínua de Llars; de 2014 en endavant)
+    series["Població"] = serie_prov_es(DT_terr_y, "poptott_ecp_", "Població")
+    series["Llars"] = serie_prov_es(DT_terr_y, "hogares_", "Llars")
+    nacional = DT_terr_y.assign(_any=pd.to_numeric(DT_terr_y["Fecha"], errors="coerce")).dropna(subset=["_any"])
+    preu_esp = pd.Series(pd.to_numeric(nacional["prvivlfom_Nacional"], errors="coerce").to_numpy(),
+                         index=nacional["_any"].astype(int)).replace(0, np.nan)
+
+    st.subheader(f"INDICADORS DE LA PROVÍNCIA: {nom_fx.upper()}")
+    st.markdown(f'<div class="custom-box">ANY {any_sel}</div>', unsafe_allow_html=True)
+
+    # ---- Targetes (3x2): valor de l'any i variació (la posició és als rànquings de sota) ----------------
+    for i in range(0, len(labels), 2):
+        for col_ui, lab in zip(st.columns((1, 1)), labels[i:i + 2]):
+            with col_ui:
+                v_totes = _prov_es_valors(series[lab], any_sel)
+                v = v_totes.get(codi_fx, np.nan)
+                var = _prov_es_variacio(series[lab], any_sel).get(codi_fx, np.nan)
+                es_preu = lab == _PROV_ES_PREU
+                st_metric(label=f"**{lab}**", value="No disponible" if pd.isna(v) else f"{v:,.0f}{' €/m²' if es_preu else ''}",
+                          delta=None if pd.isna(var) else f"{var:.1f}%")
+
+    # ---- Dades anuals de la província -----------------------------------------------------------
+    fx = pd.DataFrame({lab: series[lab][codi_fx] for lab in labels + ["Població", "Llars"]}).loc[:any_sel]
+    fx.index.name = "Any"
+    taula_fx = fx.T.rename(index={_PROV_ES_PREU: f"{_PROV_ES_PREU} (€/m²)"})
+    taula_fx.columns = [str(c) for c in taula_fx.columns]
+    st.markdown("")
+    st.markdown("")
+    st.markdown(format_dataframes(taula_fx[[c for c in taula_fx.columns if int(c) >= 2014]], True).to_html(), unsafe_allow_html=True)
+    st.markdown(filedownload(taula_fx, f"Provincia_{_norm_nom_prov(nom_fx)}_Espanya_anual.xlsx"), unsafe_allow_html=True)
+
+    # ---- Evolució i comparativa per indicador: una fila per indicador, tres columnes -----------------
+    cv = fx[["Compravendes d'obra nova", "Compravendes de segona mà", "Compravendes totals"]].copy()
+    cv.columns = ["Obra nova", "Segona mà", "Total"]
+    preu = pd.DataFrame({nom_fx: fx[_PROV_ES_PREU], "Espanya": preu_esp.reindex(fx.index)})
+    anys_fx = int(fx.index.min())
+    pob = series["Població"]
+    pob_any = _prov_es_valors(pob, any_sel)
+
+    st.markdown("")
+    st.markdown("")
+    st.subheader("EVOLUCIÓ I COMPARATIVA PER INDICADOR")
+    # Botons com els de la resta de l'app (el radio ja s'estilitza així): 10 primeres o les 50.
+    totes = st.radio("**Rànquings:**", ("Top 10", "Totes les províncies"), horizontal=True, key="espanya_prov_rank_n") == "Totes les províncies"
+    quants = "50 províncies" if totes else "Top 10"
+
+    def _per_mil(lab):
+        """Valor de cada província per 1.000 habitants (població del mateix any), indexat pel nom."""
+        v = _prov_es_valors(series[lab], any_sel)
+        return (v / pob_any.where(pob_any > 0) * 1000).rename(index=noms)
+
+    # La població de la província només importa als rànquings per 1.000 habitants: va com a etiqueta d'aquests.
+    pob_fx = pob_any.get(codi_fx, np.nan)
+    etiqueta_pob = _tag_prov("Població", _fmt_prov_n(pob_fx)) if pd.notna(pob_fx) else ""
+
+    def _rank(valors, titol, decimals=0, etiqueta_extra=""):
+        """Gràfic de rànquing amb la posició de la província a sota."""
+        fig_r = _grafic_rank_es(valors, nom_fx, titol, decimals=decimals, totes=totes)
+        if fig_r is None:
+            st.info(f"Encara no hi ha dades publicades per al {any_sel}.")
+            return
+        st_plotly_chart(fig_r, use_container_width=True, responsive=True)
+        pos_r = valors.rank(ascending=False, method="min").get(nom_fx)
+        if pd.notna(pos_r):
+            posicio = _tag_prov("Posició", f"{int(pos_r)} de {int(valors.notna().sum())}", True)
+            st.markdown(f'<div class="prov-etiquetes">{posicio}{etiqueta_extra}</div>', unsafe_allow_html=True)
+
+    def _decimals_mil(valors):
+        # Els valors petits (p. ex. 0,4 qualificacions d'HPO per 1.000 habitants) necessiten un decimal més.
+        return 2 if valors.max() < 10 else 1
+
+    def _cap_fila(titol_fila, primera=False):
+        if not primera:
+            st.markdown('<hr class="prov-sep">', unsafe_allow_html=True)
+        st.markdown(f'<h4 class="prov-fila-titol">{titol_fila}</h4>', unsafe_allow_html=True)
+
+    def _evolucio(grafic_evolucio, lab_valor, prefix_chip=""):
+        """Gràfic d'evolució de la província i, a sota, el valor de l'any i la variació."""
+        st_plotly_chart(_ajusta_evolucio_es(grafic_evolucio, 340 if totes else 420), use_container_width=True, responsive=True)
+        v_fx = _prov_es_valors(series[lab_valor], any_sel).get(codi_fx, np.nan)
+        var_fx = _prov_es_variacio(series[lab_valor], any_sel).get(codi_fx, np.nan)
+        if pd.notna(v_fx):
+            chips = _tag_prov(f"{prefix_chip}{any_sel}", f"{_fmt_prov_n(v_fx)}{' €/m²' if lab_valor == _PROV_ES_PREU else ''}", True)
+            if pd.notna(var_fx):
+                chips += _tag_prov(f"vs {any_sel - 1}", _fmt_prov_var_fletxa(var_fx))
+            st.markdown(f'<div class="prov-etiquetes">{chips}</div>', unsafe_allow_html=True)
+
+    def _cos_fila(lab_valor, grafic_evolucio, valors_abs, valors_mil, titol_tercer=None, valors_tercer=None, decimals_tercer=1, prefix_chip=""):
+        """Evolució de la província, rànquing en valor absolut i rànquing per 1.000 habitants (o el tercer
+        rànquing que es passi, p. ex. la variació anual del preu). Amb 10 províncies els tres gràfics van en
+        tres columnes; amb les 50, els rànquings són molt alts i l'evolució va a part, a tot l'ample, perquè
+        no quedi un buit al costat."""
+        if totes:
+            _evolucio(grafic_evolucio, lab_valor, prefix_chip)
+            c2, c3 = st.columns((1, 1))
+        else:
+            c1, c2, c3 = st.columns((1, 1, 1))
+            with c1:
+                _evolucio(grafic_evolucio, lab_valor, prefix_chip)
+        with c2:
+            _rank(valors_abs, f"Valor absolut · {quants} ({any_sel})")
+        with c3:
+            if valors_mil is not None:
+                _rank(valors_mil, f"Per 1.000 habitants · {quants} ({any_sel})", _decimals_mil(valors_mil), etiqueta_pob)
+            else:
+                _rank(valors_tercer, f"{titol_tercer} · {quants} ({any_sel})", decimals_tercer)
+
+    for i, lab in enumerate(("Habitatges iniciats", "Qualificacions provisionals d'HPO")):
+        _cap_fila(lab, primera=(i == 0))
+        _cos_fila(lab, bar_plotly(fx, [lab], f"Evolució · {nom_fx}", "", anys_fx, any_sel),
+                  _prov_es_valors(series[lab], any_sel).rename(index=noms), _per_mil(lab))
+
+    _cap_fila("Compravendes d'habitatge")
+    tipus_cv = st.radio("**Rànquing de:**", ("Totals", "Obra nova", "Segona mà"), horizontal=True, key="espanya_prov_cv_tipus")
+    lab_cv = {"Totals": "Compravendes totals", "Obra nova": "Compravendes d'obra nova", "Segona mà": "Compravendes de segona mà"}[tipus_cv]
+    _cos_fila("Compravendes totals", stacked_bar_plotly(cv, ["Obra nova", "Segona mà"], f"Evolució · {nom_fx}", "", anys_fx, any_sel),
+              _prov_es_valors(series[lab_cv], any_sel).rename(index=noms), _per_mil(lab_cv), prefix_chip="Total ")
+
+    # El preu no es mesura per habitant: la tercera columna és la variació anual.
+    _cap_fila("Preu de l'habitatge lliure per m²")
+    _cos_fila(_PROV_ES_PREU, line_plotly(preu, [nom_fx, "Espanya"], f"Evolució (€/m²) · {nom_fx}", "", "Any", replace_0=True),
+              _prov_es_valors(series[_PROV_ES_PREU], any_sel).rename(index=noms), None,
+              "Variació anual (%)", _prov_es_variacio(series[_PROV_ES_PREU], any_sel).rename(index=noms), 1)
+
+    # Població: evolució, rànquing de població i de creixement anual.
+    _cap_fila("Població")
+    _cos_fila("Població", bar_plotly(fx, ["Població"], f"Evolució · {nom_fx}", "", anys_fx, any_sel),
+              _prov_es_valors(series["Població"], any_sel).rename(index=noms), None,
+              "Creixement anual (%)", _prov_es_variacio(series["Població"], any_sel).rename(index=noms), 2)
+
+    # Llars i habitatges iniciats: les llars de l'ECH són una estimació amb molt de soroll d'un any a l'altre,
+    # així que la relació es calcula amb tres anys (habitatges iniciats dels 3 anys / increment de llars).
+    _cap_fila("Llars i habitatges iniciats")
+    llars_s, ini_s = series["Llars"], series["Habitatges iniciats"]
+    if fx["Llars"].notna().any():
+        if (any_sel - 3) in llars_s.index and any_sel in llars_s.index:
+            den = llars_s.loc[any_sel] - llars_s.loc[any_sel - 3]
+            bloc = ini_s.loc[any_sel - 2:any_sel]
+            ini_per_llar = (bloc.sum().where(bloc.count() == 3) / den.where(den > 0)).rename(index=noms)
+        else:
+            ini_per_llar = pd.Series(dtype=float)
+        _cos_fila("Llars", bar_plotly(fx, ["Llars"], f"Llars · {nom_fx}", "", int(fx["Llars"].first_valid_index()), any_sel),
+                  _prov_es_valors(llars_s, any_sel).rename(index=noms), None,
+                  "Habitatges iniciats per nova llar (3 anys)", ini_per_llar, 2)
+        st.caption("Habitatges iniciats per nova llar: habitatges iniciats en els 3 últims anys dividits per l'increment de llars en el mateix període (només si el nombre de llars ha crescut).")
+    else:
+        st.info("Les llars només estan disponibles a partir del 2014.")
+
+
 ###################################################################### SCRIPT PESTAÑAS ##########################################################################
 if selected == "Espanya":
-    left, center, right= st.columns((1,1,1))
-    with left:
-        selected_type = st.radio("**Selecciona un tipus d'indicador**", ("Sector residencial","Indicadors econòmics"), horizontal=True)
+    # Barra de selecció: a dalt, el control segmentat (sense títol: les opcions ja es descriuen soles) i a sota els
+    # desplegables en una sola fila.
+    # Dues barres centrades com un conjunt: l'àmbit (Nacional o Províncies) i, només a Nacional, el tipus d'indicador
+    # (per província només hi ha dades del sector residencial).
+    with st.container():
+        st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
+        _ambit_esp = st.radio("Àmbit", ("Nacional", "Províncies"), horizontal=True, key="espanya_ambit", label_visibility="collapsed")
+        if _ambit_esp == "Nacional":
+            _tipus_esp = st.radio("Tipus d'indicador", ("Sector residencial", "Indicadors econòmics"), horizontal=True, key="espanya_tipus", label_visibility="collapsed")
+    selected_type = "Províncies" if _ambit_esp == "Províncies" else _tipus_esp
+    center, right, _v1, _v2 = st.columns((1, 1, 1, 1))
     with center:
         if selected_type=="Indicadors econòmics":
-            selected_index = st.selectbox("**Selecciona un indicador:**", ["Índex de Preus al Consum (IPC)", "Consum de ciment","Tipus d'interès", "Mercat hipotecari"], key="espanya_indicador_economic")
+            selected_index = st.selectbox("Indicador", ["Índex de Preus al Consum (IPC)", "Consum de ciment","Tipus d'interès", "Mercat hipotecari"], key="espanya_indicador_economic")
         if selected_type=="Sector residencial":
-            selected_index = st.selectbox("**Selecciona un indicador:**", ["Producció", "Compravendes", "Preus"], key="espanya_indicador_residencial")
+            selected_index = st.selectbox("Indicador", ["Producció", "Compravendes", "Preus"], key="espanya_indicador_residencial")
+        if selected_type=="Províncies":
+            selected_index = "Províncies"
+            _noms_prov = sorted(shapefile_prov["nom"], key=_norm_nom_prov)
+            selected_prov_nom = st.selectbox("Província", _noms_prov, index=_noms_prov.index("Barcelona"), key="espanya_prov_fitxa")
     with right:
-        # Cada indicador d'aquesta pestanya té la seva pròpia freqüència de
-        # publicació (IPC/Euríbor/Hipoteques solen tenir dada abans que
-        # Producció/Compravendes/Preus): el selector d'any usa la columna
-        # real de l'indicador seleccionat, no sempre "iniviv_Nacional".
-        _ref_col_espanya = {
-            "Producció": "iniviv_Nacional",
-            "Compravendes": "trvivnes",
-            "Preus": "prvivlfom_Nacional",
-            "Índex de Preus al Consum (IPC)": "IPC_Nacional_x",
-            "Consum de ciment": "cons_ciment_Espanya",
-            "Tipus d'interès": "Euribor_3m",
-            "Mercat hipotecari": "hipon_Nacional",
-        }.get(selected_index, "iniviv_Nacional")
-        available_years, index_year = year_selector_options(_ref_col_espanya, df_quarterly=DT_terr, df_monthly=DT_monthly, df_annual=DT_terr_y)
-        selected_year_n = st.selectbox("**Selecciona un any:**", available_years, available_years.index(index_year), key="espanya_any")
+        if selected_type=="Províncies":
+            # Només anys tancats (com al mapa interactiu): els totals d'un any en curs no es poden
+            # comparar entre províncies, i la variació necessita l'any anterior complet (de 2009 en endavant).
+            available_years, index_year = year_selector_options("iniviv_Nacional", df_quarterly=DT_terr, df_monthly=DT_monthly, df_annual=DT_terr_y, start_year=2009, nomes_tancats=True)
+            selected_year_n = st.selectbox("Any", available_years, available_years.index(index_year), key="espanya_prov_any")
+        else:
+            # Cada indicador d'aquesta pestanya té la seva pròpia freqüència de
+            # publicació (IPC/Euríbor/Hipoteques solen tenir dada abans que
+            # Producció/Compravendes/Preus): el selector d'any usa la columna
+            # real de l'indicador seleccionat, no sempre "iniviv_Nacional".
+            _ref_col_espanya = {
+                "Producció": "iniviv_Nacional",
+                "Compravendes": "trvivnes",
+                "Preus": "prvivlfom_Nacional",
+                "Índex de Preus al Consum (IPC)": "IPC_Nacional_x",
+                "Consum de ciment": "cons_ciment_Espanya",
+                "Tipus d'interès": "Euribor_3m",
+                "Mercat hipotecari": "hipon_Nacional",
+            }.get(selected_index, "iniviv_Nacional")
+            available_years, index_year = year_selector_options(_ref_col_espanya, df_quarterly=DT_terr, df_monthly=DT_monthly, df_annual=DT_terr_y)
+            selected_year_n = st.selectbox("Any", available_years, available_years.index(index_year), key="espanya_any")
 
     if selected_type=="Indicadors econòmics":
         if selected_index=="Índex de Preus al Consum (IPC)":
@@ -5489,19 +6271,22 @@ if selected == "Espanya":
                     st_plotly_chart(bar_plotly(table_esp_y, table_esp.columns.tolist(), "Índex anual de preus per tipologia d'habitatge (variació anual %)", "%", 2007), use_container_width=True, responsive=True)
 
 if selected == "Espanya":
+    if selected_type == "Províncies":
+        seccio_provincies_espanya(selected_year_n, selected_prov_nom)
     mostra_font(FONTS_INDICADORS["Espanya"].get(selected_index))
 
 if selected == "Catalunya":
-    left, center, right= st.columns((1,1,1))
-    with left:
-        selected_indicator = st.radio("**Selecciona un tipus d'indicador**", ("Sector residencial","Indicadors econòmics"), horizontal=True, key="catalunya_tipus_indicador")
+    with st.container():
+        st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
+        selected_indicator = st.radio("Tipus d'indicador", ("Sector residencial","Indicadors econòmics"), horizontal=True, key="catalunya_tipus_indicador", label_visibility="collapsed")
         if selected_indicator=="Sector residencial":
-            selected_type = st.radio("**Mercat de venda o lloguer**", ("Venda", "Lloguer"), horizontal=True)
+            selected_type = st.radio("Mercat de venda o lloguer", ("Venda", "Lloguer"), horizontal=True, label_visibility="collapsed")
+    center, right, _v1, _v2 = st.columns((1, 1, 1, 1))
     with center:
         if (selected_indicator=="Indicadors econòmics"):
-            selected_index = st.selectbox("**Selecciona un indicador:**", ["Costos de construcció", "Mercat laboral", "Consum de Ciment", "Mercat hipotecari"], key="catalunya_indicador_economic")
+            selected_index = st.selectbox("Indicador", ["Costos de construcció", "Mercat laboral", "Consum de Ciment", "Mercat hipotecari"], key="catalunya_indicador_economic")
         if ((selected_indicator=="Sector residencial")):
-            selected_index = st.selectbox("**Selecciona un indicador:**", ["Producció", "Compravendes", "Preus", "Superfície"], key="catalunya_indicador_residencial")
+            selected_index = st.selectbox("Indicador", ["Producció", "Compravendes", "Preus", "Superfície"], key="catalunya_indicador_residencial")
         # if (selected_type=="Lloguer") and (selected_indicator=="Sector residencial"):
         #     st.write("")
         
@@ -5521,7 +6306,7 @@ if selected == "Catalunya":
             "Mercat hipotecari": "hipon_Catalunya",
         }.get(selected_index, "iniviv_Catalunya")
         available_years, index_year = year_selector_options(_ref_col_catalunya, df_quarterly=DT_terr, df_monthly=DT_monthly, df_annual=DT_terr_y)
-        selected_year_n = st.selectbox("**Selecciona un any:**", available_years, available_years.index(index_year), key="catalunya_any")
+        selected_year_n = st.selectbox("Any", available_years, available_years.index(index_year), key="catalunya_any")
 
     if selected_indicator=="Indicadors econòmics":
         if selected_index=="Mercat laboral":
@@ -5906,23 +6691,35 @@ if selected == "Catalunya":
 if selected == "Províncies i àmbits":
     prov_names = ["Barcelona", "Girona", "Tarragona", "Lleida"]
     ambit_names = ["Alt Pirineu i Aran","Camp de Tarragona","Comarques centrals","Comarques gironines","Metropolità","Penedès","Ponent","Terres de l'Ebre"]
-    left, center, right= st.columns((1,1,1))
-    with left:
-        selected_type = st.radio("**Mercat de venda o lloguer**", ("Venda", "Lloguer"), horizontal=True, key="provambit_tipus_mercat")
-        selected_option = st.radio("**Selecciona un tipus d'àrea geogràfica:**", ["Províncies", "Àmbits territorials"], key="provambit_tipus_area")
-    with center:
+    # Barra de selecció: a dalt, l'àrea geogràfica i el tipus de dades (controls segmentats sense títol) i a sota,
+    # en una sola fila, el territori, l'indicador, l'any i la comparativa.
+    with st.container():
+        st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
+        selected_option = st.radio("Tipus d'àrea geogràfica", ["Províncies", "Àmbits territorials"], horizontal=True, key="provambit_tipus_area", label_visibility="collapsed")
+        selected_type = st.radio("Mercat de venda, lloguer o demografia", ("Venda", "Lloguer", "Demografia"), horizontal=True, key="provambit_tipus_mercat", label_visibility="collapsed")
+    c_geo, c_ind, c_any, c_tog = st.columns((1, 1, 1, 1))
+    with c_geo:
         if selected_option=="Províncies":
-            selected_geo = st.selectbox('**Selecciona una província:**', prov_names, index= prov_names.index("Barcelona"))
+            selected_geo = st.selectbox('Província', prov_names, index= prov_names.index("Barcelona"))
         if selected_option=="Àmbits territorials":
-            selected_geo = st.selectbox('**Selecciona un àmbit territorial:**', ambit_names, index= ambit_names.index("Metropolità"), key="provambit_selector_ambit")
+            selected_geo = st.selectbox('Àmbit territorial', ambit_names, index= ambit_names.index("Metropolità"), key="provambit_selector_ambit")
+    with c_ind:
         if selected_type=="Venda":
-            selected_index = st.selectbox("**Selecciona un indicador:**", ["Producció", "Compravendes", "Preus", "Superfície"], key="provambit_indicador")
-    with right:
-        available_years, index_year = year_selector_options(f"iniviv_{selected_geo}", df_quarterly=DT_terr, df_annual=DT_terr_y)
-        selected_year_n = st.selectbox("**Selecciona un any:**", available_years, available_years.index(index_year), key="provambit_any")
+            selected_index = st.selectbox("Indicador", ["Producció", "Compravendes", "Preus", "Superfície"], key="provambit_indicador")
+    with c_any:
+        if selected_type == "Demografia":
+            # La població és anual: només anys tancats, de 2016 en endavant (la secció comença el 2015 i el creixement necessita l'any anterior).
+            available_years, index_year = year_selector_options(f"poptott_{selected_geo}", df_annual=DT_terr_y, start_year=2016, nomes_tancats=True)
+            selected_year_n = st.selectbox("Any", available_years, available_years.index(index_year), key="provambit_any_dem")
+        else:
+            available_years, index_year = year_selector_options(f"iniviv_{selected_geo}", df_quarterly=DT_terr, df_annual=DT_terr_y)
+            selected_year_n = st.selectbox("Any", available_years, available_years.index(index_year), key="provambit_any")
+    with c_tog:
         if selected_type=="Venda":
             st.markdown('<div class="comparativa-toggle-anchor"></div>', unsafe_allow_html=True)
             provambit_comparativa_on = st.toggle(f"📊 Comparativa entre {'províncies' if selected_option=='Províncies' else 'àmbits territorials'}", key="provambit_comparativa_toggle")
+    if selected_type=="Demografia":
+        seccio_demografia_territori(selected_geo, selected_year_n)
     if selected_type=="Venda":
         if provambit_comparativa_on:
             pa_locations_opcions = prov_names if selected_option == "Províncies" else ambit_names
@@ -6439,18 +7236,29 @@ if selected == "Províncies i àmbits":
     mostra_font(FONTS_INDICADORS["Territori"].get(selected_type))
 
 if selected=="Comarques":
-    left, center, right= st.columns((1,1,1))
-    with left:
-        selected_type = st.radio("**Mercat de venda o lloguer**", ("Venda", "Lloguer"), horizontal=True, key="comarques_tipus_mercat")
-    with center:
-        selected_com = st.selectbox("**Selecciona una comarca:**", sorted(maestro_mun["Comarca"].unique().tolist()), index= sorted(maestro_mun["Comarca"].unique().tolist()).index("Barcelonès"), key="comarques_selector_comarca")
+    st.markdown('<div class="sel-centrat-anchor"></div>', unsafe_allow_html=True)
+    selected_type = st.radio("Mercat de venda, lloguer o demografia", ("Venda", "Lloguer", "Demografia"), horizontal=True, key="comarques_tipus_mercat", label_visibility="collapsed")
+    c_geo, c_ind, c_any, c_tog = st.columns((1, 1, 1, 1))
+    with c_geo:
+        selected_com = st.selectbox("Comarca", sorted(maestro_mun["Comarca"].unique().tolist()), index= sorted(maestro_mun["Comarca"].unique().tolist()).index("Barcelonès"), key="comarques_selector_comarca")
+    with c_ind:
         if selected_type=="Venda":
-            selected_index = st.selectbox("**Selecciona un indicador:**", ["Producció", "Compravendes", "Preus", "Superfície"], key="comarques_indicador")
-    with right:
-        available_years, index_year = year_selector_options(f"iniviv_{selected_com}", df_quarterly=DT_terr, df_annual=DT_terr_y)
-        selected_year_n = st.selectbox("**Selecciona un any:**", available_years, available_years.index(index_year), key="comarques_any")
-        st.markdown('<div class="comparativa-toggle-anchor"></div>', unsafe_allow_html=True)
-        comarca_comparativa_on = st.toggle("📊 Comparativa entre comarques", key="comarca_comparativa_toggle")
+            selected_index = st.selectbox("Indicador", ["Producció", "Compravendes", "Preus", "Superfície"], key="comarques_indicador")
+    with c_any:
+        if selected_type == "Demografia":
+            available_years, index_year = year_selector_options(f"poptott_{_nom_pob(selected_com)}", df_annual=DT_terr_y, start_year=2016, nomes_tancats=True)
+            selected_year_n = st.selectbox("Any", available_years, available_years.index(index_year), key="comarques_any_dem")
+        else:
+            available_years, index_year = year_selector_options(f"iniviv_{selected_com}", df_quarterly=DT_terr, df_annual=DT_terr_y)
+            selected_year_n = st.selectbox("Any", available_years, available_years.index(index_year), key="comarques_any")
+    comarca_comparativa_on = False
+    with c_tog:
+        if selected_type != "Demografia":
+            st.markdown('<div class="comparativa-toggle-anchor"></div>', unsafe_allow_html=True)
+            comarca_comparativa_on = st.toggle("📊 Comparativa entre comarques", key="comarca_comparativa_toggle")
+
+    if selected_type == "Demografia":
+        seccio_demografia_territori(selected_com, selected_year_n)
 
     if comarca_comparativa_on:
         comp_com_col1, comp_com_col2 = st.columns((2, 1))
@@ -6755,22 +7563,20 @@ if selected == "Comarques":
     mostra_font(FONTS_INDICADORS["Territori"].get(selected_type))
 
 if selected=="Municipis":
-    left, center, right= st.columns((1,1,1))
-    with left:
-        # Mateix criteri que al menú principal: la llista és el router, i "Fitxa de
-        # demanda potencial" només hi consta quan les seccions en proves estan enceses.
-        _tipus_indicador = ["Venda", "Lloguer", "Altres indicadors"]
-        if SECCIONS_EN_PROVES:
-            _tipus_indicador.append("Fitxa de demanda potencial")
-        selected_type = st.radio("**Selecciona un tipus d'indicador**", _tipus_indicador, key="municipis_tipus_indicador", horizontal=False)
-    with center:
-        selected_mun = st.selectbox("**Selecciona un municipi:**", maestro_mun[maestro_mun["ADD"]=="SI"]["Municipi"].unique(), index= maestro_mun[maestro_mun["ADD"]=="SI"]["Municipi"].tolist().index("Barcelona"), key="municipis_selector_municipi")
+    _tipus_indicador = ["Venda", "Lloguer", "Altres indicadors", "Fitxa de demanda potencial"]
+    st.markdown('<div class="sel-centrat-anchor"></div>', unsafe_allow_html=True)
+    selected_type = st.radio("Tipus d'indicador", _tipus_indicador, key="municipis_tipus_indicador", horizontal=True, label_visibility="collapsed")
+    c_geo, c_ind, c_any, c_tog = st.columns((1, 1, 1, 1))
+    with c_geo:
+        selected_mun = st.selectbox("Municipi", maestro_mun[maestro_mun["ADD"]=="SI"]["Municipi"].unique(), index= maestro_mun[maestro_mun["ADD"]=="SI"]["Municipi"].tolist().index("Barcelona"), key="municipis_selector_municipi")
+    with c_ind:
         if selected_type=="Venda":
-            selected_index = st.selectbox("**Selecciona un indicador:**", ["Producció", "Compravendes", "Preus", "Superfície"], key="municipis_indicador")
-    with right:
+            selected_index = st.selectbox("Indicador", ["Producció", "Compravendes", "Preus", "Superfície"], key="municipis_indicador")
+    with c_any:
         if (selected_type=="Venda") or (selected_type=="Lloguer"):
             available_years, index_year = year_selector_options(f"iniviv_{selected_mun}", df_quarterly=DT_mun, df_annual=DT_mun_y)
-            selected_year_n = st.selectbox("**Selecciona un any:**", available_years, available_years.index(index_year), key="municipis_any")
+            selected_year_n = st.selectbox("Any", available_years, available_years.index(index_year), key="municipis_any")
+    with c_tog:
         if selected_type=="Venda":
             st.markdown('<div class="comparativa-toggle-anchor"></div>', unsafe_allow_html=True)
             mun_comparativa_on = st.toggle("📊 Comparativa entre municipis", key="mun_comparativa_toggle")
@@ -7245,35 +8051,35 @@ if selected=="Municipis":
             _st_metric_pick(sel, "Població ocupada")
             _st_metric_pick(sel, "Població desocupada")
 
-    # "Fitxa de demanda potencial": mòdul independent i autocontingut
-    # (fitxes_demanda_potencial.py), afegit el 2026-08-13. Si el mòdul o les
-    # seves dades no hi són, aquest bloc no trenca la resta de l'app.
+    # "Fitxa de demanda potencial": fitxes HTML autocontingudes de la versió remasteritzada
+    # (212 municipis, Resources/fitxes_demanda/<codi INE>.html), amb els colors de la web
+    # (adapta_fitxa_demanda) i una introducció que en dona el context.
     if selected_type=="Fitxa de demanda potencial":
-        try:
-            import fitxes_demanda_potencial as fitxa_dp
-            if fitxa_dp.disponible(selected_mun):
-                st.markdown(fitxa_dp.render_html(selected_mun), unsafe_allow_html=True)
-            else:
-                st.info(f"No hi ha ficha de demanda potencial per a {selected_mun} (sense dada real de compravendes d'obra nova).")
-        except Exception:
-            st.info("La ficha de demanda potencial no està disponible ara mateix.")
+        _html_fitxa = carrega_fitxa_demanda(selected_mun)
+        if _html_fitxa:
+            mostra_intro_fitxa_demanda()
+            mostra_fitxa_demanda(_html_fitxa)
+        else:
+            st.info(f"No hi ha fitxa de demanda potencial per a {selected_mun}: l'estudi analitza 212 municipis de més de 5.000 habitants.")
 if selected == "Municipis":
     # Venda > Preus ja porta les seves dues línies (preus i taula d'oferta) enmig de la pantalla.
     if not (selected_type == "Venda" and selected_index == "Preus"):
         mostra_font(FONTS_INDICADORS["Municipis"].get(selected_type) or FONTS_INDICADORS["Territori"].get(selected_type))
 
 if selected=="Districtes de Barcelona":
-    left, center, right= st.columns((1,1,1))
-    with left:
-        selected_type = st.radio("**Selecciona un tipus d'indicador**", ("Venda", "Lloguer", "Demografia i parc d'habitatge"), key="districtes_tipus_indicador", horizontal=False)
-    with center:
-        selected_dis = st.selectbox("**Selecciona un districte de Barcelona:**", maestro_dis["Districte"].unique(), key="districtes_selector_districte")
+    st.markdown('<div class="sel-centrat-anchor"></div>', unsafe_allow_html=True)
+    selected_type = st.radio("Tipus d'indicador", ("Venda", "Lloguer", "Demografia i parc d'habitatge"), key="districtes_tipus_indicador", horizontal=True, label_visibility="collapsed")
+    c_geo, c_ind, c_any, c_tog = st.columns((1, 1, 1, 1))
+    with c_geo:
+        selected_dis = st.selectbox("Districte", maestro_dis["Districte"].unique(), key="districtes_selector_districte")
+    with c_ind:
         if selected_type=="Venda":
-            selected_index = st.selectbox("**Selecciona un indicador:**", ["Producció", "Compravendes", "Preus", "Superfície"], key="districtes_indicador")
-    with right:
+            selected_index = st.selectbox("Indicador", ["Producció", "Compravendes", "Preus", "Superfície"], key="districtes_indicador")
+    with c_any:
         if (selected_type=="Venda") or (selected_type=="Lloguer"):
             available_years, index_year = year_selector_options(f"iniviv_{selected_dis}", df_quarterly=DT_dis, df_annual=DT_dis_y)
-            selected_year_n = st.selectbox("**Selecciona un any:**", available_years, available_years.index(index_year), key="districtes_any")
+            selected_year_n = st.selectbox("Any", available_years, available_years.index(index_year), key="districtes_any")
+    with c_tog:
         if selected_type=="Venda":
             st.markdown('<div class="comparativa-toggle-anchor"></div>', unsafe_allow_html=True)
             dis_comparativa_on = st.toggle("📊 Comparativa entre districtes", key="dis_comparativa_toggle")
@@ -7599,371 +8405,404 @@ def seccio_mapa_interactiu():
         "Superfície mitjana total": "supert_",
         "Renda mitjana de lloguer": "pmvivalq_",
     }
-    left, right = st.columns(2)
-    with left:
-        label = st.selectbox("**Selecciona un indicador:**", list(opcions.keys()), key="map_indicador")
-    with right:
-        anys_mapa, index_year_mapa = year_selector_options("iniviv_Catalunya", df_quarterly=DT_terr, df_monthly=DT_monthly, df_annual=DT_terr_y, start_year=2015, nomes_tancats=True)
-        any_mapa = st.selectbox("**Selecciona un any:**", anys_mapa, index=anys_mapa.index(index_year_mapa), key="map_any")
+    # Àmbit del mapa: Catalunya per municipis (947) o Espanya per províncies (50). A Espanya només
+    # hi ha dada municipal de preus (257 municipis), no de producció ni de compravendes, així que
+    # el mapa d'Espanya és provincial. Es tria amb botons (el radio ja s'estilitza com la resta de
+    # menús) i cada àmbit té els seus propis selectors perquè no es trepitgin.
+    st.markdown('<div class="sel-centrat-anchor"></div>', unsafe_allow_html=True)
+    ambit = st.radio("Àmbit del mapa", ["Catalunya", "Espanya"], horizontal=True, key="map_ambit", label_visibility="collapsed")
+    dark = st.session_state.get("theme") == "dark"
+    left, right, _v1, _v2 = st.columns((1, 1, 1, 1))
+    if ambit == "Catalunya":
+        with left:
+            label = st.selectbox("Indicador", list(opcions.keys()), key="map_indicador")
+        with right:
+            anys_mapa, index_year_mapa = year_selector_options("iniviv_Catalunya", df_quarterly=DT_terr, df_monthly=DT_monthly, df_annual=DT_terr_y, start_year=2015, nomes_tancats=True)
+            any_mapa = st.selectbox("Any", anys_mapa, index=anys_mapa.index(index_year_mapa), key="map_any")
 
-    var_prefix = opcions[label]
-    map_df = tmp_map(DT_mun_y_all, shapefile_mun, maestro_mun, var_prefix, any_mapa, name_var_prefix=label)
-    mostra_mapa_folium(html_mapa_municipis(map_df, var_prefix, any_mapa, label, st.session_state.get("theme") == "dark"))
-    mostra_font(FONTS_INDICADORS["Mapa"].get(label, FONTS_INDICADORS["Territori"]["Venda"]))
+        # Títol sota els selectors, com a la resta de seccions: indicador, nivell i any.
+        st.subheader("MAPA PER MUNICIPI")
+        st.markdown(f"<div class='custom-box'>{label} a l'any {any_mapa}</div>", unsafe_allow_html=True)
+        var_prefix = opcions[label]
+        map_df = tmp_map(DT_mun_y_all, shapefile_mun, maestro_mun, var_prefix, any_mapa, name_var_prefix=label)
+        mostra_mapa_folium(html_mapa_municipis(map_df, var_prefix, any_mapa, label, dark))
+        mostra_font(FONTS_INDICADORS["Mapa"].get(label, FONTS_INDICADORS["Territori"]["Venda"]))
+    else:
+        opcions_esp = PROV_ES_INDICADORS
+        with left:
+            label = st.selectbox("Indicador", list(opcions_esp.keys()), key="map_indicador_esp")
+        with right:
+            anys_mapa, index_year_mapa = year_selector_options("iniviv_Nacional", df_quarterly=DT_terr, df_monthly=DT_monthly, df_annual=DT_terr_y, start_year=2015, nomes_tancats=True)
+            any_mapa = st.selectbox("Any", anys_mapa, index=anys_mapa.index(index_year_mapa), key="map_any_esp")
+
+        st.subheader("MAPA PER PROVÍNCIA")
+        st.markdown(f"<div class='custom-box'>{label} a l'any {any_mapa}</div>", unsafe_allow_html=True)
+        var_prefix, font = opcions_esp[label]
+        map_df = tmp_map_prov(DT_terr_y, shapefile_prov, var_prefix, any_mapa, name_var_prefix=label)
+        if map_df["valor"].notna().sum() == 0:
+            st.info(f"«{label}» encara no té dades provincials publicades per al {any_mapa}.")
+        else:
+            mostra_mapa_folium(html_mapa_municipis(map_df, var_prefix, any_mapa, label, dark, ambit="Espanya"))
+            st.caption("Dades per província (50). Excloent Ceuta i Melilla.")
+        mostra_font(font)
 
 if selected=="Mapa interactiu":
-    st.subheader("MAPA INTERACTIU D'INDICADORS MUNICIPALS")
     seccio_mapa_interactiu()
 
 if selected == "Informe de Mercat i Sectorial":
     st.subheader("INFORME DE MERCAT PER MUNICIPI")
-    left, right = st.columns((1, 1))
+    # Mateixa fila que a les seccions territorials: el municipi i, al costat, el botó de descàrrega a l'alçada de la caixa.
+    left, right, _v1, _v2 = st.columns((1, 1, 1, 1))
+    # Dos passos clars: "Generar" (a la fila, al costat del municipi) i, un cop fet, la targeta "Informe llest" amb el botó de
+    # descàrrega, a tot l'ample sota la fila. Abans tot sortia dins de la columna estreta del botó i hi havia dos botons gairebé iguals.
+    zona_informe = st.container()
     with left:
-        selected_mun = st.selectbox("**Selecciona un municipi:**", maestro_mun[maestro_mun["ADD"]=="SI"]["Municipi"].unique(), index= maestro_mun[maestro_mun["ADD"]=="SI"]["Municipi"].tolist().index("Barcelona"), key="informe_mercat_selector_municipi")
+        selected_mun = st.selectbox("Municipi", maestro_mun[maestro_mun["ADD"]=="SI"]["Municipi"].unique(), index= maestro_mun[maestro_mun["ADD"]=="SI"]["Municipi"].tolist().index("Barcelona"), key="informe_mercat_selector_municipi")
     with right:
-        st.write("**Descarrega l'informe complet del municipi seleccionat:**")
-        if st.button("📄 Descarregar informe PDF"):
-            with st.spinner(f"Generant informe per a {selected_mun}..."):
-                min_year=2008
-                #Producció
-                table_mun_prod = tidy_Catalunya(DT_mun, ["Fecha"] + concatenate_lists(["iniviv_","iniviv_uni_", "iniviv_pluri_","finviv_","finviv_uni_", "finviv_pluri_"], selected_mun), f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",["Data", "Habitatges iniciats","Habitatges iniciats unifamiliars", "Habitatges iniciats plurifamiliars", "Habitatges acabats", "Habitatges acabats unifamiliars", "Habitatges acabats plurifamiliars"])
-                table_mun_prod_y = tidy_Catalunya_anual(DT_mun_y, ["Fecha"] + concatenate_lists(["iniviv_","iniviv_uni_", "iniviv_pluri_", "calprovgene_", "finviv_","finviv_uni_", "finviv_pluri_", "caldefgene_"], selected_mun), min_year, annual_upper_bound(f"iniviv_{selected_mun}", df_annual=DT_mun_y, df_quarterly=DT_mun),["Any","Habitatges iniciats","Habitatges iniciats unifamiliars", "Habitatges iniciats plurifamiliars", "Qualificacions provisionals d'HPO", "Habitatges acabats", "Habitatges acabats unifamiliars", "Habitatges acabats plurifamiliars", "Qualificacions definitives d'HPO"])
-                table_mun_prod_pluri = tidy_Catalunya(DT_mun, ["Fecha"] + concatenate_lists(["iniviv_pluri_50m2_","iniviv_pluri_5175m2_", "iniviv_pluri_76100m2_","iniviv_pluri_101125m2_", "iniviv_pluri_126150m2_", "iniviv_pluri_150m2_"], selected_mun), f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",["Data", "Plurifamiliar fins a 50m2","Plurifamiliar entre 51m2 i 75 m2", "Plurifamiliar entre 76m2 i 100m2","Plurifamiliar entre 101m2 i 125m2", "Plurifamiliar entre 126m2 i 150m2", "Plurifamiliar de més de 150m2"])
-                table_mun_prod_uni = tidy_Catalunya(DT_mun, ["Fecha"] + concatenate_lists(["iniviv_uni_50m2_","iniviv_uni_5175m2_", "iniviv_uni_76100m2_","iniviv_uni_101125m2_", "iniviv_uni_126150m2_", "iniviv_uni_150m2_"], selected_mun), f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",["Data", "Unifamiliar fins a 50m2","Unifamiliar entre 51m2 i 75 m2", "Unifamiliar entre 76m2 i 100m2","Unifamiliar entre 101m2 i 125m2", "Unifamiliar entre 126m2 i 150m2", "Unifamiliar de més de 150m2"])
-                selected_columns_ini = [col for col in table_mun_prod.columns.tolist() if col.startswith("Habitatges iniciats ")]
-                selected_columns_fin = [col for col in table_mun_prod.columns.tolist() if col.startswith("Habitatges acabats ")]
-                selected_columns_aux = ["Habitatges iniciats", "Habitatges acabats"]
-                # --- Compravendes ---
-                table_mun_tr = tidy_Catalunya(
-                    DT_mun,
-                    ["Fecha"] + concatenate_lists(["trvivt_", "trvivs_", "trvivn_"], selected_mun),
-                    f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
-                    ["Data", "Compravendes d'habitatge total", "Compravendes d'habitatge de segona mà", "Compravendes d'habitatge nou"]
-                )
-                table_mun_tr_y = tidy_Catalunya_anual(
-                    DT_mun_y,
-                    ["Fecha"] + concatenate_lists(["trvivt_", "trvivs_", "trvivn_"], selected_mun),
-                    min_year, annual_upper_bound(f"trvivt_{selected_mun}", df_annual=DT_mun_y, df_quarterly=DT_mun),
-                    ["Any","Compravendes d'habitatge total", "Compravendes d'habitatge de segona mà", "Compravendes d'habitatge nou"]
-                )
-
-                # --- Preus (no sobreescribir table_mun) ---
-                table_mun_pr = tidy_Catalunya(
-                    DT_mun,
-                    ["Fecha"] + concatenate_lists(["prvivt_", "prvivs_", "prvivn_"], selected_mun),
-                    f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
-                    ["Data", "Preu d'habitatge total", "Preu d'habitatge de segona mà", "Preu d'habitatge nou"]
-                ).replace(0, np.nan)
-                table_mun_pr_y = table_mun_pr.reset_index().copy()
-                table_mun_pr_y["Any"] = table_mun_pr_y["Trimestre"].str[:4]
-                table_mun_pr_y = table_mun_pr_y.drop("Trimestre", axis=1).groupby("Any").mean()
-                table_mun_pr_y = _nomes_anys_publicats(table_mun_pr_y, DT_mun, "prvivt_")
-
-                # --- Superfície ---
-                table_mun_sup = tidy_Catalunya(
-                    DT_mun,
-                    ["Fecha"] + concatenate_lists(["supert_", "supers_", "supern_"], selected_mun),
-                    f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
-                    ["Data", "Superfície mitjana total", "Superfície mitjana d'habitatge de segona mà", "Superfície mitjana d'habitatge nou"]
-                )
-                table_mun_sup_y = tidy_Catalunya_anual(
-                    DT_mun_y,
-                    ["Fecha"] + concatenate_lists(["supert_", "supers_", "supern_"], selected_mun),
-                    min_year, annual_upper_bound(f"supert_{selected_mun}", df_annual=DT_mun_y, df_quarterly=DT_mun),
-                    ["Any","Superfície mitjana total", "Superfície mitjana d'habitatge de segona mà", "Superfície mitjana d'habitatge nou"]
-                )
-
-                # --- Lloguer ---
-                table_mun_llog = tidy_Catalunya(
-                    DT_mun,
-                    ["Fecha"] + concatenate_lists(["trvivalq_", "pmvivalq_"], selected_mun),
-                    f"{str(min_year)}-01-01", max_trim_lloguer,
-                    ["Data", "Nombre de contractes de lloguer", "Rendes mitjanes de lloguer"]
-                )
-                table_mun_llog_y = tidy_Catalunya_anual(
-                    DT_mun_y,
-                    ["Fecha"] + concatenate_lists(["trvivalq_", "pmvivalq_"], selected_mun),
-                    min_year, annual_upper_bound(f"trvivalq_{selected_mun}", df_annual=DT_mun_y, df_quarterly=DT_mun),
-                    ["Any", "Nombre de contractes de lloguer", "Rendes mitjanes de lloguer"]
-                )
-
-                def _taules_trimestrals_geo(df_q, geo):
-                    """Les mateixes taules trimestrals que les del municipi (producció, compravendes,
-                    preus i lloguer) per a una altra geografia. Serveixen per calcular l'any en curs
-                    en viu a la comparativa territorial, igual que a les targetes del resum."""
-                    prod_q = tidy_Catalunya(
-                        df_q, ["Fecha"] + concatenate_lists(["iniviv_", "finviv_"], geo),
-                        f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
-                        ["Data", "Habitatges iniciats", "Habitatges acabats"]
-                    )
-                    tr_q = tidy_Catalunya(
-                        df_q, ["Fecha"] + concatenate_lists(["trvivt_", "trvivs_", "trvivn_"], geo),
+        st.markdown('<div class="btn-alineat-anchor"></div>', unsafe_allow_html=True)
+        if st.button("📄 Generar informe PDF"):
+            with zona_informe:
+                with st.spinner(f"Generant l'informe de {selected_mun}… pot trigar uns segons"):
+                    min_year=2008
+                    #Producció
+                    table_mun_prod = tidy_Catalunya(DT_mun, ["Fecha"] + concatenate_lists(["iniviv_","iniviv_uni_", "iniviv_pluri_","finviv_","finviv_uni_", "finviv_pluri_"], selected_mun), f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",["Data", "Habitatges iniciats","Habitatges iniciats unifamiliars", "Habitatges iniciats plurifamiliars", "Habitatges acabats", "Habitatges acabats unifamiliars", "Habitatges acabats plurifamiliars"])
+                    table_mun_prod_y = tidy_Catalunya_anual(DT_mun_y, ["Fecha"] + concatenate_lists(["iniviv_","iniviv_uni_", "iniviv_pluri_", "calprovgene_", "finviv_","finviv_uni_", "finviv_pluri_", "caldefgene_"], selected_mun), min_year, annual_upper_bound(f"iniviv_{selected_mun}", df_annual=DT_mun_y, df_quarterly=DT_mun),["Any","Habitatges iniciats","Habitatges iniciats unifamiliars", "Habitatges iniciats plurifamiliars", "Qualificacions provisionals d'HPO", "Habitatges acabats", "Habitatges acabats unifamiliars", "Habitatges acabats plurifamiliars", "Qualificacions definitives d'HPO"])
+                    table_mun_prod_pluri = tidy_Catalunya(DT_mun, ["Fecha"] + concatenate_lists(["iniviv_pluri_50m2_","iniviv_pluri_5175m2_", "iniviv_pluri_76100m2_","iniviv_pluri_101125m2_", "iniviv_pluri_126150m2_", "iniviv_pluri_150m2_"], selected_mun), f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",["Data", "Plurifamiliar fins a 50m2","Plurifamiliar entre 51m2 i 75 m2", "Plurifamiliar entre 76m2 i 100m2","Plurifamiliar entre 101m2 i 125m2", "Plurifamiliar entre 126m2 i 150m2", "Plurifamiliar de més de 150m2"])
+                    table_mun_prod_uni = tidy_Catalunya(DT_mun, ["Fecha"] + concatenate_lists(["iniviv_uni_50m2_","iniviv_uni_5175m2_", "iniviv_uni_76100m2_","iniviv_uni_101125m2_", "iniviv_uni_126150m2_", "iniviv_uni_150m2_"], selected_mun), f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",["Data", "Unifamiliar fins a 50m2","Unifamiliar entre 51m2 i 75 m2", "Unifamiliar entre 76m2 i 100m2","Unifamiliar entre 101m2 i 125m2", "Unifamiliar entre 126m2 i 150m2", "Unifamiliar de més de 150m2"])
+                    selected_columns_ini = [col for col in table_mun_prod.columns.tolist() if col.startswith("Habitatges iniciats ")]
+                    selected_columns_fin = [col for col in table_mun_prod.columns.tolist() if col.startswith("Habitatges acabats ")]
+                    selected_columns_aux = ["Habitatges iniciats", "Habitatges acabats"]
+                    # --- Compravendes ---
+                    table_mun_tr = tidy_Catalunya(
+                        DT_mun,
+                        ["Fecha"] + concatenate_lists(["trvivt_", "trvivs_", "trvivn_"], selected_mun),
                         f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
                         ["Data", "Compravendes d'habitatge total", "Compravendes d'habitatge de segona mà", "Compravendes d'habitatge nou"]
                     )
-                    pr_q = tidy_Catalunya(
-                        df_q, ["Fecha"] + concatenate_lists(["prvivt_", "prvivs_", "prvivn_"], geo),
+                    table_mun_tr_y = tidy_Catalunya_anual(
+                        DT_mun_y,
+                        ["Fecha"] + concatenate_lists(["trvivt_", "trvivs_", "trvivn_"], selected_mun),
+                        min_year, annual_upper_bound(f"trvivt_{selected_mun}", df_annual=DT_mun_y, df_quarterly=DT_mun),
+                        ["Any","Compravendes d'habitatge total", "Compravendes d'habitatge de segona mà", "Compravendes d'habitatge nou"]
+                    )
+
+                    # --- Preus (no sobreescribir table_mun) ---
+                    table_mun_pr = tidy_Catalunya(
+                        DT_mun,
+                        ["Fecha"] + concatenate_lists(["prvivt_", "prvivs_", "prvivn_"], selected_mun),
                         f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
                         ["Data", "Preu d'habitatge total", "Preu d'habitatge de segona mà", "Preu d'habitatge nou"]
                     ).replace(0, np.nan)
-                    llog_q = tidy_Catalunya(
-                        df_q, ["Fecha"] + concatenate_lists(["trvivalq_", "pmvivalq_"], geo),
+                    table_mun_pr_y = table_mun_pr.reset_index().copy()
+                    table_mun_pr_y["Any"] = table_mun_pr_y["Trimestre"].str[:4]
+                    table_mun_pr_y = table_mun_pr_y.drop("Trimestre", axis=1).groupby("Any").mean()
+                    table_mun_pr_y = _nomes_anys_publicats(table_mun_pr_y, DT_mun, "prvivt_")
+
+                    # --- Superfície ---
+                    table_mun_sup = tidy_Catalunya(
+                        DT_mun,
+                        ["Fecha"] + concatenate_lists(["supert_", "supers_", "supern_"], selected_mun),
+                        f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
+                        ["Data", "Superfície mitjana total", "Superfície mitjana d'habitatge de segona mà", "Superfície mitjana d'habitatge nou"]
+                    )
+                    table_mun_sup_y = tidy_Catalunya_anual(
+                        DT_mun_y,
+                        ["Fecha"] + concatenate_lists(["supert_", "supers_", "supern_"], selected_mun),
+                        min_year, annual_upper_bound(f"supert_{selected_mun}", df_annual=DT_mun_y, df_quarterly=DT_mun),
+                        ["Any","Superfície mitjana total", "Superfície mitjana d'habitatge de segona mà", "Superfície mitjana d'habitatge nou"]
+                    )
+
+                    # --- Lloguer ---
+                    table_mun_llog = tidy_Catalunya(
+                        DT_mun,
+                        ["Fecha"] + concatenate_lists(["trvivalq_", "pmvivalq_"], selected_mun),
                         f"{str(min_year)}-01-01", max_trim_lloguer,
                         ["Data", "Nombre de contractes de lloguer", "Rendes mitjanes de lloguer"]
                     )
-                    return (prod_q, tr_q, pr_q, llog_q)
+                    table_mun_llog_y = tidy_Catalunya_anual(
+                        DT_mun_y,
+                        ["Fecha"] + concatenate_lists(["trvivalq_", "pmvivalq_"], selected_mun),
+                        min_year, annual_upper_bound(f"trvivalq_{selected_mun}", df_annual=DT_mun_y, df_quarterly=DT_mun),
+                        ["Any", "Nombre de contractes de lloguer", "Rendes mitjanes de lloguer"]
+                    )
 
-                # --- Comparativa amb la província: la província es dedueix dels 2 primers
-                # dígits del codi INE del municipi (08/17/25/43), mateixa lògica que
-                # _oferta_nom_provincia() al bloc de l'Estudi d'Oferta. DT_terr/DT_terr_y
-                # són les mateixes taules que ja usa la pestanya "Províncies i àmbits".
-                _prov_names_by_code = {"08": "Barcelona", "17": "Girona", "25": "Lleida", "43": "Tarragona"}
-                _codi_sel = maestro_mun.loc[maestro_mun["Municipi"] == selected_mun, "Codi"]
-                selected_prov = (
-                    _prov_names_by_code.get(str(int(_codi_sel.iloc[0])).zfill(5)[:2])
-                    if not _codi_sel.empty and pd.notna(_codi_sel.iloc[0]) else None
-                )
-                table_prov_prod_y = table_prov_tr_y = table_prov_pr_y = table_prov_llog_y = table_prov_q = None
-                if selected_prov:
-                    try:
-                        table_prov_prod_y = tidy_Catalunya_anual(
-                            DT_terr_y, ["Fecha"] + concatenate_lists(["iniviv_", "finviv_"], selected_prov),
-                            min_year, annual_upper_bound(f"iniviv_{selected_prov}", df_annual=DT_terr_y, df_quarterly=DT_terr),
-                            ["Any", "Habitatges iniciats", "Habitatges acabats"]
+                    def _taules_trimestrals_geo(df_q, geo):
+                        """Les mateixes taules trimestrals que les del municipi (producció, compravendes,
+                        preus i lloguer) per a una altra geografia. Serveixen per calcular l'any en curs
+                        en viu a la comparativa territorial, igual que a les targetes del resum."""
+                        prod_q = tidy_Catalunya(
+                            df_q, ["Fecha"] + concatenate_lists(["iniviv_", "finviv_"], geo),
+                            f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
+                            ["Data", "Habitatges iniciats", "Habitatges acabats"]
                         )
-                        table_prov_tr_y = tidy_Catalunya_anual(
-                            DT_terr_y, ["Fecha"] + concatenate_lists(["trvivt_", "trvivs_", "trvivn_"], selected_prov),
-                            min_year, annual_upper_bound(f"trvivt_{selected_prov}", df_annual=DT_terr_y, df_quarterly=DT_terr),
-                            ["Any", "Compravendes d'habitatge total", "Compravendes d'habitatge de segona mà", "Compravendes d'habitatge nou"]
+                        tr_q = tidy_Catalunya(
+                            df_q, ["Fecha"] + concatenate_lists(["trvivt_", "trvivs_", "trvivn_"], geo),
+                            f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
+                            ["Data", "Compravendes d'habitatge total", "Compravendes d'habitatge de segona mà", "Compravendes d'habitatge nou"]
                         )
-                        table_prov_pr = tidy_Catalunya(
-                            DT_terr, ["Fecha"] + concatenate_lists(["prvivt_", "prvivs_", "prvivn_"], selected_prov),
+                        pr_q = tidy_Catalunya(
+                            df_q, ["Fecha"] + concatenate_lists(["prvivt_", "prvivs_", "prvivn_"], geo),
                             f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
                             ["Data", "Preu d'habitatge total", "Preu d'habitatge de segona mà", "Preu d'habitatge nou"]
                         ).replace(0, np.nan)
-                        table_prov_pr_y = table_prov_pr.reset_index().copy()
-                        table_prov_pr_y["Any"] = table_prov_pr_y["Trimestre"].str[:4]
-                        table_prov_pr_y = table_prov_pr_y.drop("Trimestre", axis=1).groupby("Any").mean()
-                        table_prov_pr_y = _nomes_anys_publicats(table_prov_pr_y, DT_terr, "prvivt_")
-                        table_prov_llog_y = tidy_Catalunya_anual(
-                            DT_terr_y, ["Fecha"] + concatenate_lists(["trvivalq_", "pmvivalq_"], selected_prov),
-                            min_year, annual_upper_bound(f"trvivalq_{selected_prov}", df_annual=DT_terr_y, df_quarterly=DT_terr),
-                            ["Any", "Nombre de contractes de lloguer", "Rendes mitjanes de lloguer"]
+                        llog_q = tidy_Catalunya(
+                            df_q, ["Fecha"] + concatenate_lists(["trvivalq_", "pmvivalq_"], geo),
+                            f"{str(min_year)}-01-01", max_trim_lloguer,
+                            ["Data", "Nombre de contractes de lloguer", "Rendes mitjanes de lloguer"]
                         )
-                        table_prov_q = _taules_trimestrals_geo(DT_terr, selected_prov)
-                    except Exception:
-                        table_prov_prod_y = table_prov_tr_y = table_prov_pr_y = table_prov_llog_y = table_prov_q = None
+                        return (prod_q, tr_q, pr_q, llog_q)
 
-                # --- Comparativa amb la capital de província: a Catalunya la capital
-                # comparteix nom amb la província (Barcelona/Girona/Lleida/Tarragona), així
-                # que és un municipi més dins DT_mun/DT_mun_y (mateix patró que selected_mun).
-                # Si el municipi seleccionat ÉS la capital, no té sentit comparar-lo amb ell mateix.
-                selected_capital = selected_prov if (selected_prov and selected_prov != selected_mun) else None
-                table_cap_prod_y = table_cap_tr_y = table_cap_pr_y = table_cap_llog_y = table_cap_q = None
-                if selected_capital:
+                    # --- Comparativa amb la província: la província es dedueix dels 2 primers
+                    # dígits del codi INE del municipi (08/17/25/43), mateixa lògica que
+                    # _oferta_nom_provincia() al bloc de l'Estudi d'Oferta. DT_terr/DT_terr_y
+                    # són les mateixes taules que ja usa la pestanya "Províncies i àmbits".
+                    _prov_names_by_code = {"08": "Barcelona", "17": "Girona", "25": "Lleida", "43": "Tarragona"}
+                    _codi_sel = maestro_mun.loc[maestro_mun["Municipi"] == selected_mun, "Codi"]
+                    selected_prov = (
+                        _prov_names_by_code.get(str(int(_codi_sel.iloc[0])).zfill(5)[:2])
+                        if not _codi_sel.empty and pd.notna(_codi_sel.iloc[0]) else None
+                    )
+                    table_prov_prod_y = table_prov_tr_y = table_prov_pr_y = table_prov_llog_y = table_prov_q = None
+                    if selected_prov:
+                        try:
+                            table_prov_prod_y = tidy_Catalunya_anual(
+                                DT_terr_y, ["Fecha"] + concatenate_lists(["iniviv_", "finviv_"], selected_prov),
+                                min_year, annual_upper_bound(f"iniviv_{selected_prov}", df_annual=DT_terr_y, df_quarterly=DT_terr),
+                                ["Any", "Habitatges iniciats", "Habitatges acabats"]
+                            )
+                            table_prov_tr_y = tidy_Catalunya_anual(
+                                DT_terr_y, ["Fecha"] + concatenate_lists(["trvivt_", "trvivs_", "trvivn_"], selected_prov),
+                                min_year, annual_upper_bound(f"trvivt_{selected_prov}", df_annual=DT_terr_y, df_quarterly=DT_terr),
+                                ["Any", "Compravendes d'habitatge total", "Compravendes d'habitatge de segona mà", "Compravendes d'habitatge nou"]
+                            )
+                            table_prov_pr = tidy_Catalunya(
+                                DT_terr, ["Fecha"] + concatenate_lists(["prvivt_", "prvivs_", "prvivn_"], selected_prov),
+                                f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
+                                ["Data", "Preu d'habitatge total", "Preu d'habitatge de segona mà", "Preu d'habitatge nou"]
+                            ).replace(0, np.nan)
+                            table_prov_pr_y = table_prov_pr.reset_index().copy()
+                            table_prov_pr_y["Any"] = table_prov_pr_y["Trimestre"].str[:4]
+                            table_prov_pr_y = table_prov_pr_y.drop("Trimestre", axis=1).groupby("Any").mean()
+                            table_prov_pr_y = _nomes_anys_publicats(table_prov_pr_y, DT_terr, "prvivt_")
+                            table_prov_llog_y = tidy_Catalunya_anual(
+                                DT_terr_y, ["Fecha"] + concatenate_lists(["trvivalq_", "pmvivalq_"], selected_prov),
+                                min_year, annual_upper_bound(f"trvivalq_{selected_prov}", df_annual=DT_terr_y, df_quarterly=DT_terr),
+                                ["Any", "Nombre de contractes de lloguer", "Rendes mitjanes de lloguer"]
+                            )
+                            table_prov_q = _taules_trimestrals_geo(DT_terr, selected_prov)
+                        except Exception:
+                            table_prov_prod_y = table_prov_tr_y = table_prov_pr_y = table_prov_llog_y = table_prov_q = None
+
+                    # --- Comparativa amb la capital de província: a Catalunya la capital
+                    # comparteix nom amb la província (Barcelona/Girona/Lleida/Tarragona), així
+                    # que és un municipi més dins DT_mun/DT_mun_y (mateix patró que selected_mun).
+                    # Si el municipi seleccionat ÉS la capital, no té sentit comparar-lo amb ell mateix.
+                    selected_capital = selected_prov if (selected_prov and selected_prov != selected_mun) else None
+                    table_cap_prod_y = table_cap_tr_y = table_cap_pr_y = table_cap_llog_y = table_cap_q = None
+                    if selected_capital:
+                        try:
+                            table_cap_prod_y = tidy_Catalunya_anual(
+                                DT_mun_y, ["Fecha"] + concatenate_lists(["iniviv_", "finviv_"], selected_capital),
+                                min_year, annual_upper_bound(f"iniviv_{selected_capital}", df_annual=DT_mun_y, df_quarterly=DT_mun),
+                                ["Any", "Habitatges iniciats", "Habitatges acabats"]
+                            )
+                            table_cap_tr_y = tidy_Catalunya_anual(
+                                DT_mun_y, ["Fecha"] + concatenate_lists(["trvivt_", "trvivs_", "trvivn_"], selected_capital),
+                                min_year, annual_upper_bound(f"trvivt_{selected_capital}", df_annual=DT_mun_y, df_quarterly=DT_mun),
+                                ["Any", "Compravendes d'habitatge total", "Compravendes d'habitatge de segona mà", "Compravendes d'habitatge nou"]
+                            )
+                            table_cap_pr = tidy_Catalunya(
+                                DT_mun, ["Fecha"] + concatenate_lists(["prvivt_", "prvivs_", "prvivn_"], selected_capital),
+                                f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
+                                ["Data", "Preu d'habitatge total", "Preu d'habitatge de segona mà", "Preu d'habitatge nou"]
+                            ).replace(0, np.nan)
+                            table_cap_pr_y = table_cap_pr.reset_index().copy()
+                            table_cap_pr_y["Any"] = table_cap_pr_y["Trimestre"].str[:4]
+                            table_cap_pr_y = table_cap_pr_y.drop("Trimestre", axis=1).groupby("Any").mean()
+                            table_cap_pr_y = _nomes_anys_publicats(table_cap_pr_y, DT_mun, "prvivt_")
+                            table_cap_llog_y = tidy_Catalunya_anual(
+                                DT_mun_y, ["Fecha"] + concatenate_lists(["trvivalq_", "pmvivalq_"], selected_capital),
+                                min_year, annual_upper_bound(f"trvivalq_{selected_capital}", df_annual=DT_mun_y, df_quarterly=DT_mun),
+                                ["Any", "Nombre de contractes de lloguer", "Rendes mitjanes de lloguer"]
+                            )
+                            table_cap_q = _taules_trimestrals_geo(DT_mun, selected_capital)
+                        except Exception:
+                            table_cap_prod_y = table_cap_tr_y = table_cap_pr_y = table_cap_llog_y = table_cap_q = None
+
+                    # --- Comparativa amb la comarca: mateix patró que la província (línies
+                    # de dalt), però a partir de la columna de comarca de DT_terr/DT_terr_y
+                    # (la mateixa font que ja usa la pestanya "Comarques").
+                    _comarca_sel = maestro_mun.loc[maestro_mun["Municipi"] == selected_mun, "Comarca"]
+                    selected_comarca = _comarca_sel.iloc[0] if not _comarca_sel.empty and pd.notna(_comarca_sel.iloc[0]) else None
+                    table_comarca_prod_y = table_comarca_tr_y = table_comarca_pr_y = table_comarca_llog_y = table_comarca_q = None
+                    if selected_comarca:
+                        try:
+                            table_comarca_prod_y = tidy_Catalunya_anual(
+                                DT_terr_y, ["Fecha"] + concatenate_lists(["iniviv_", "finviv_"], selected_comarca),
+                                min_year, annual_upper_bound(f"iniviv_{selected_comarca}", df_annual=DT_terr_y, df_quarterly=DT_terr),
+                                ["Any", "Habitatges iniciats", "Habitatges acabats"]
+                            )
+                            table_comarca_tr_y = tidy_Catalunya_anual(
+                                DT_terr_y, ["Fecha"] + concatenate_lists(["trvivt_", "trvivs_", "trvivn_"], selected_comarca),
+                                min_year, annual_upper_bound(f"trvivt_{selected_comarca}", df_annual=DT_terr_y, df_quarterly=DT_terr),
+                                ["Any", "Compravendes d'habitatge total", "Compravendes d'habitatge de segona mà", "Compravendes d'habitatge nou"]
+                            )
+                            table_comarca_pr = tidy_Catalunya(
+                                DT_terr, ["Fecha"] + concatenate_lists(["prvivt_", "prvivs_", "prvivn_"], selected_comarca),
+                                f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
+                                ["Data", "Preu d'habitatge total", "Preu d'habitatge de segona mà", "Preu d'habitatge nou"]
+                            ).replace(0, np.nan)
+                            table_comarca_pr_y = table_comarca_pr.reset_index().copy()
+                            table_comarca_pr_y["Any"] = table_comarca_pr_y["Trimestre"].str[:4]
+                            table_comarca_pr_y = table_comarca_pr_y.drop("Trimestre", axis=1).groupby("Any").mean()
+                            table_comarca_pr_y = _nomes_anys_publicats(table_comarca_pr_y, DT_terr, "prvivt_")
+                            table_comarca_llog_y = tidy_Catalunya_anual(
+                                DT_terr_y, ["Fecha"] + concatenate_lists(["trvivalq_", "pmvivalq_"], selected_comarca),
+                                min_year, annual_upper_bound(f"trvivalq_{selected_comarca}", df_annual=DT_terr_y, df_quarterly=DT_terr),
+                                ["Any", "Nombre de contractes de lloguer", "Rendes mitjanes de lloguer"]
+                            )
+                            table_comarca_q = _taules_trimestrals_geo(DT_terr, selected_comarca)
+                        except Exception:
+                            table_comarca_prod_y = table_comarca_tr_y = table_comarca_pr_y = table_comarca_llog_y = table_comarca_q = None
+
+                    # --- Comparativa amb els 10 municipis més propers (qualsevol comarca,
+                    # nomes per proximitat geogràfica real, vegeu _municipis_mes_propers).
+                    def _build_yearly_tables_mun(municipi):
+                        """(prod_y, tr_y, pr_y, llog_y) d'UN municipi a partir de DT_mun/DT_mun_y,
+                        mateix patró que el bloc de la capital de província."""
+                        try:
+                            prod_y = tidy_Catalunya_anual(
+                                DT_mun_y, ["Fecha"] + concatenate_lists(["iniviv_", "finviv_"], municipi),
+                                min_year, annual_upper_bound(f"iniviv_{municipi}", df_annual=DT_mun_y, df_quarterly=DT_mun),
+                                ["Any", "Habitatges iniciats", "Habitatges acabats"]
+                            )
+                            tr_y = tidy_Catalunya_anual(
+                                DT_mun_y, ["Fecha"] + concatenate_lists(["trvivt_", "trvivs_", "trvivn_"], municipi),
+                                min_year, annual_upper_bound(f"trvivt_{municipi}", df_annual=DT_mun_y, df_quarterly=DT_mun),
+                                ["Any", "Compravendes d'habitatge total", "Compravendes d'habitatge de segona mà", "Compravendes d'habitatge nou"]
+                            )
+                            pr = tidy_Catalunya(
+                                DT_mun, ["Fecha"] + concatenate_lists(["prvivt_", "prvivs_", "prvivn_"], municipi),
+                                f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
+                                ["Data", "Preu d'habitatge total", "Preu d'habitatge de segona mà", "Preu d'habitatge nou"]
+                            ).replace(0, np.nan)
+                            pr_y = pr.reset_index().copy()
+                            pr_y["Any"] = pr_y["Trimestre"].str[:4]
+                            pr_y = pr_y.drop("Trimestre", axis=1).groupby("Any").mean()
+                            pr_y = _nomes_anys_publicats(pr_y, DT_mun, "prvivt_")
+                            llog_y = tidy_Catalunya_anual(
+                                DT_mun_y, ["Fecha"] + concatenate_lists(["trvivalq_", "pmvivalq_"], municipi),
+                                min_year, annual_upper_bound(f"trvivalq_{municipi}", df_annual=DT_mun_y, df_quarterly=DT_mun),
+                                ["Any", "Nombre de contractes de lloguer", "Rendes mitjanes de lloguer"]
+                            )
+                            return (prod_y, tr_y, pr_y, llog_y) + _taules_trimestrals_geo(DT_mun, municipi)
+                        except Exception:
+                            return None
+
                     try:
-                        table_cap_prod_y = tidy_Catalunya_anual(
-                            DT_mun_y, ["Fecha"] + concatenate_lists(["iniviv_", "finviv_"], selected_capital),
-                            min_year, annual_upper_bound(f"iniviv_{selected_capital}", df_annual=DT_mun_y, df_quarterly=DT_mun),
-                            ["Any", "Habitatges iniciats", "Habitatges acabats"]
-                        )
-                        table_cap_tr_y = tidy_Catalunya_anual(
-                            DT_mun_y, ["Fecha"] + concatenate_lists(["trvivt_", "trvivs_", "trvivn_"], selected_capital),
-                            min_year, annual_upper_bound(f"trvivt_{selected_capital}", df_annual=DT_mun_y, df_quarterly=DT_mun),
-                            ["Any", "Compravendes d'habitatge total", "Compravendes d'habitatge de segona mà", "Compravendes d'habitatge nou"]
-                        )
-                        table_cap_pr = tidy_Catalunya(
-                            DT_mun, ["Fecha"] + concatenate_lists(["prvivt_", "prvivs_", "prvivn_"], selected_capital),
-                            f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
-                            ["Data", "Preu d'habitatge total", "Preu d'habitatge de segona mà", "Preu d'habitatge nou"]
-                        ).replace(0, np.nan)
-                        table_cap_pr_y = table_cap_pr.reset_index().copy()
-                        table_cap_pr_y["Any"] = table_cap_pr_y["Trimestre"].str[:4]
-                        table_cap_pr_y = table_cap_pr_y.drop("Trimestre", axis=1).groupby("Any").mean()
-                        table_cap_pr_y = _nomes_anys_publicats(table_cap_pr_y, DT_mun, "prvivt_")
-                        table_cap_llog_y = tidy_Catalunya_anual(
-                            DT_mun_y, ["Fecha"] + concatenate_lists(["trvivalq_", "pmvivalq_"], selected_capital),
-                            min_year, annual_upper_bound(f"trvivalq_{selected_capital}", df_annual=DT_mun_y, df_quarterly=DT_mun),
-                            ["Any", "Nombre de contractes de lloguer", "Rendes mitjanes de lloguer"]
-                        )
-                        table_cap_q = _taules_trimestrals_geo(DT_mun, selected_capital)
+                        # n=5 (abans 10): amb selected_mun + 10 propers, les taules amples
+                        # de comparativa (_build_comp_df_wide) es sortien dels marges del PDF
+                        # (pàg. 6 i 35, detectat 2026-08-14). Amb n=6 encara quedava un marge
+                        # massa just (<0,5 cm; un nom de municipi llarg com "Castell d'Aro,
+                        # Platja d'Aro i s'Agaró" ja el tornava a fer sortir). Amb 5 propers +
+                        # selected_mun (6 columnes) el marge és còmode (~2 cm) en qualsevol cas.
+                        municipis_propers = _municipis_mes_propers(selected_mun, n=5)
                     except Exception:
-                        table_cap_prod_y = table_cap_tr_y = table_cap_pr_y = table_cap_llog_y = table_cap_q = None
+                        municipis_propers = [selected_mun]
+                    tables_municipis_propers = {selected_mun: (table_mun_prod_y, table_mun_tr_y, table_mun_pr_y, table_mun_llog_y,
+                                                               table_mun_prod, table_mun_tr, table_mun_pr, table_mun_llog)}
+                    for _muni in municipis_propers:
+                        if _muni == selected_mun:
+                            continue
+                        _tabs = _build_yearly_tables_mun(_muni)
+                        if _tabs is not None:
+                            tables_municipis_propers[_muni] = _tabs
 
-                # --- Comparativa amb la comarca: mateix patró que la província (línies
-                # de dalt), però a partir de la columna de comarca de DT_terr/DT_terr_y
-                # (la mateixa font que ja usa la pestanya "Comarques").
-                _comarca_sel = maestro_mun.loc[maestro_mun["Municipi"] == selected_mun, "Comarca"]
-                selected_comarca = _comarca_sel.iloc[0] if not _comarca_sel.empty and pd.notna(_comarca_sel.iloc[0]) else None
-                table_comarca_prod_y = table_comarca_tr_y = table_comarca_pr_y = table_comarca_llog_y = table_comarca_q = None
-                if selected_comarca:
+                    years_mun = detect_and_coerce_years(df_mun_idescat)
+                    years_pe  = detect_and_coerce_years(df_pob_ine)
+                    YEARS = sorted(set(years_mun + years_pe), reverse=True)  # orden descendente global
+
+                    df_mun_idescat = add_last_cols(df_mun_idescat, YEARS)
+                    df_pob_ine  = add_last_cols(df_pob_ine, YEARS)
+
                     try:
-                        table_comarca_prod_y = tidy_Catalunya_anual(
-                            DT_terr_y, ["Fecha"] + concatenate_lists(["iniviv_", "finviv_"], selected_comarca),
-                            min_year, annual_upper_bound(f"iniviv_{selected_comarca}", df_annual=DT_terr_y, df_quarterly=DT_terr),
-                            ["Any", "Habitatges iniciats", "Habitatges acabats"]
-                        )
-                        table_comarca_tr_y = tidy_Catalunya_anual(
-                            DT_terr_y, ["Fecha"] + concatenate_lists(["trvivt_", "trvivs_", "trvivn_"], selected_comarca),
-                            min_year, annual_upper_bound(f"trvivt_{selected_comarca}", df_annual=DT_terr_y, df_quarterly=DT_terr),
-                            ["Any", "Compravendes d'habitatge total", "Compravendes d'habitatge de segona mà", "Compravendes d'habitatge nou"]
-                        )
-                        table_comarca_pr = tidy_Catalunya(
-                            DT_terr, ["Fecha"] + concatenate_lists(["prvivt_", "prvivs_", "prvivn_"], selected_comarca),
-                            f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
-                            ["Data", "Preu d'habitatge total", "Preu d'habitatge de segona mà", "Preu d'habitatge nou"]
-                        ).replace(0, np.nan)
-                        table_comarca_pr_y = table_comarca_pr.reset_index().copy()
-                        table_comarca_pr_y["Any"] = table_comarca_pr_y["Trimestre"].str[:4]
-                        table_comarca_pr_y = table_comarca_pr_y.drop("Trimestre", axis=1).groupby("Any").mean()
-                        table_comarca_pr_y = _nomes_anys_publicats(table_comarca_pr_y, DT_terr, "prvivt_")
-                        table_comarca_llog_y = tidy_Catalunya_anual(
-                            DT_terr_y, ["Fecha"] + concatenate_lists(["trvivalq_", "pmvivalq_"], selected_comarca),
-                            min_year, annual_upper_bound(f"trvivalq_{selected_comarca}", df_annual=DT_terr_y, df_quarterly=DT_terr),
-                            ["Any", "Nombre de contractes de lloguer", "Rendes mitjanes de lloguer"]
-                        )
-                        table_comarca_q = _taules_trimestrals_geo(DT_terr, selected_comarca)
-                    except Exception:
-                        table_comarca_prod_y = table_comarca_tr_y = table_comarca_pr_y = table_comarca_llog_y = table_comarca_q = None
+                        tabla_estudi_oferta = table_mun_oferta_aux(selected_mun, [LAST_CLOSED_YEAR, CURRENT_YEAR_LIMIT])
+                    except:
+                        tabla_estudi_oferta = None
 
-                # --- Comparativa amb els 10 municipis més propers (qualsevol comarca,
-                # nomes per proximitat geogràfica real, vegeu _municipis_mes_propers).
-                def _build_yearly_tables_mun(municipi):
-                    """(prod_y, tr_y, pr_y, llog_y) d'UN municipi a partir de DT_mun/DT_mun_y,
-                    mateix patró que el bloc de la capital de província."""
+                    # --- Comparativa de l'Estudi d'Oferta (Atlas) amb els municipis més
+                    # propers (mateixa llista que la comparativa territorial): només l'edició
+                    # més recent (CURRENT_YEAR_LIMIT), les 3 tipologies (Total/Uni/Pluri).
                     try:
-                        prod_y = tidy_Catalunya_anual(
-                            DT_mun_y, ["Fecha"] + concatenate_lists(["iniviv_", "finviv_"], municipi),
-                            min_year, annual_upper_bound(f"iniviv_{municipi}", df_annual=DT_mun_y, df_quarterly=DT_mun),
-                            ["Any", "Habitatges iniciats", "Habitatges acabats"]
-                        )
-                        tr_y = tidy_Catalunya_anual(
-                            DT_mun_y, ["Fecha"] + concatenate_lists(["trvivt_", "trvivs_", "trvivn_"], municipi),
-                            min_year, annual_upper_bound(f"trvivt_{municipi}", df_annual=DT_mun_y, df_quarterly=DT_mun),
-                            ["Any", "Compravendes d'habitatge total", "Compravendes d'habitatge de segona mà", "Compravendes d'habitatge nou"]
-                        )
-                        pr = tidy_Catalunya(
-                            DT_mun, ["Fecha"] + concatenate_lists(["prvivt_", "prvivs_", "prvivn_"], municipi),
-                            f"{str(min_year)}-01-01", f"{str(max_year)}-12-31",
-                            ["Data", "Preu d'habitatge total", "Preu d'habitatge de segona mà", "Preu d'habitatge nou"]
-                        ).replace(0, np.nan)
-                        pr_y = pr.reset_index().copy()
-                        pr_y["Any"] = pr_y["Trimestre"].str[:4]
-                        pr_y = pr_y.drop("Trimestre", axis=1).groupby("Any").mean()
-                        pr_y = _nomes_anys_publicats(pr_y, DT_mun, "prvivt_")
-                        llog_y = tidy_Catalunya_anual(
-                            DT_mun_y, ["Fecha"] + concatenate_lists(["trvivalq_", "pmvivalq_"], municipi),
-                            min_year, annual_upper_bound(f"trvivalq_{municipi}", df_annual=DT_mun_y, df_quarterly=DT_mun),
-                            ["Any", "Nombre de contractes de lloguer", "Rendes mitjanes de lloguer"]
-                        )
-                        return (prod_y, tr_y, pr_y, llog_y) + _taules_trimestrals_geo(DT_mun, municipi)
+                        tabla_estudi_oferta_propers = [
+                            _build_comp_df_oferta_propers(municipis_propers, CURRENT_YEAR_LIMIT, tip)
+                            for tip in ["TOTAL HABITATGES", "HABITATGES UNIFAMILIARS", "HABITATGES PLURIFAMILIARS"]
+                        ]
                     except Exception:
-                        return None
+                        tabla_estudi_oferta_propers = None
 
-                try:
-                    # n=5 (abans 10): amb selected_mun + 10 propers, les taules amples
-                    # de comparativa (_build_comp_df_wide) es sortien dels marges del PDF
-                    # (pàg. 6 i 35, detectat 2026-08-14). Amb n=6 encara quedava un marge
-                    # massa just (<0,5 cm; un nom de municipi llarg com "Castell d'Aro,
-                    # Platja d'Aro i s'Agaró" ja el tornava a fer sortir). Amb 5 propers +
-                    # selected_mun (6 columnes) el marge és còmode (~2 cm) en qualsevol cas.
-                    municipis_propers = _municipis_mes_propers(selected_mun, n=5)
-                except Exception:
-                    municipis_propers = [selected_mun]
-                tables_municipis_propers = {selected_mun: (table_mun_prod_y, table_mun_tr_y, table_mun_pr_y, table_mun_llog_y,
-                                                           table_mun_prod, table_mun_tr, table_mun_pr, table_mun_llog)}
-                for _muni in municipis_propers:
-                    if _muni == selected_mun:
-                        continue
-                    _tabs = _build_yearly_tables_mun(_muni)
-                    if _tabs is not None:
-                        tables_municipis_propers[_muni] = _tabs
-
-                years_mun = detect_and_coerce_years(df_mun_idescat)
-                years_pe  = detect_and_coerce_years(df_pob_ine)
-                YEARS = sorted(set(years_mun + years_pe), reverse=True)  # orden descendente global
-
-                df_mun_idescat = add_last_cols(df_mun_idescat, YEARS)
-                df_pob_ine  = add_last_cols(df_pob_ine, YEARS)
-
-                try:
-                    tabla_estudi_oferta = table_mun_oferta_aux(selected_mun, [LAST_CLOSED_YEAR, CURRENT_YEAR_LIMIT])
-                except:
-                    tabla_estudi_oferta = None
-
-                # --- Comparativa de l'Estudi d'Oferta (Atlas) amb els municipis més
-                # propers (mateixa llista que la comparativa territorial): només l'edició
-                # més recent (CURRENT_YEAR_LIMIT), les 3 tipologies (Total/Uni/Pluri).
-                try:
-                    tabla_estudi_oferta_propers = [
-                        _build_comp_df_oferta_propers(municipis_propers, CURRENT_YEAR_LIMIT, tip)
-                        for tip in ["TOTAL HABITATGES", "HABITATGES UNIFAMILIARS", "HABITATGES PLURIFAMILIARS"]
-                    ]
-                except Exception:
-                    tabla_estudi_oferta_propers = None
-
-                nombre_variables = NOMBRE_VARIABLES_IDESCAT
-                df_mun_idescat["variable_sin_municipi"] = df_mun_idescat["variable"].str.replace(f"_{selected_mun}$", "", regex=True)
-                df_mun_idescat["nombre_largo"] = df_mun_idescat["variable_sin_municipi"].map(nombre_variables)
-                sel = (
-                    df_mun_idescat[df_mun_idescat["variable"].astype(str).str.endswith("_"+selected_mun, na=False)]
-                    .sort_values("variable")
-                )
+                    nombre_variables = NOMBRE_VARIABLES_IDESCAT
+                    df_mun_idescat["variable_sin_municipi"] = df_mun_idescat["variable"].str.replace(f"_{selected_mun}$", "", regex=True)
+                    df_mun_idescat["nombre_largo"] = df_mun_idescat["variable_sin_municipi"].map(nombre_variables)
+                    sel = (
+                        df_mun_idescat[df_mun_idescat["variable"].astype(str).str.endswith("_"+selected_mun, na=False)]
+                        .sort_values("variable")
+                    )
 
 
-                generar_pdf_municipi_tot(
-                    selected_mun=selected_mun,
-                    # Producció
-                    table_mun_prod=table_mun_prod,
-                    table_mun_prod_y=table_mun_prod_y,
-                    table_mun_prod_pluri=table_mun_prod_pluri,
-                    table_mun_prod_uni=table_mun_prod_uni,
-                    selected_columns_ini=selected_columns_ini,
-                    selected_columns_fin=selected_columns_fin,
-                    # Compravendes
-                    table_mun_tr=table_mun_tr,
-                    table_mun_tr_y=table_mun_tr_y,
-                    # Preus
-                    table_mun_pr=table_mun_pr,
-                    table_mun_pr_y=table_mun_pr_y,
-                    # Superfície
-                    table_mun_sup=table_mun_sup,
-                    table_mun_sup_y=table_mun_sup_y,
-                    # Lloguer
-                    table_mun_llog=table_mun_llog,
-                    table_mun_llog_y=table_mun_llog_y,
-                    # Altres indicadors (ya los cargas en tu app)
-                    censo_2021=censo_2021,
-                    DT_mun_y=DT_mun_y,
-                    idescat_muns=idescat_muns,
-                    rentaneta_mun=rentaneta_mun,
-                    tabla_estudi_oferta = tabla_estudi_oferta,
-                    # Comparativa amb la província
-                    selected_prov=selected_prov,
-                    table_prov_prod_y=table_prov_prod_y,
-                    table_prov_tr_y=table_prov_tr_y,
-                    table_prov_pr_y=table_prov_pr_y,
-                    table_prov_llog_y=table_prov_llog_y,
-                    table_prov_q=table_prov_q,
-                    # Comparativa amb la capital de província
-                    selected_capital=selected_capital,
-                    table_cap_prod_y=table_cap_prod_y,
-                    table_cap_tr_y=table_cap_tr_y,
-                    table_cap_pr_y=table_cap_pr_y,
-                    table_cap_llog_y=table_cap_llog_y,
-                    table_cap_q=table_cap_q,
-                    # Comparativa amb la comarca
-                    selected_comarca=selected_comarca,
-                    table_comarca_prod_y=table_comarca_prod_y,
-                    table_comarca_tr_y=table_comarca_tr_y,
-                    table_comarca_pr_y=table_comarca_pr_y,
-                    table_comarca_llog_y=table_comarca_llog_y,
-                    table_comarca_q=table_comarca_q,
-                    # Comparativa amb els 10 municipis més propers
-                    municipis_propers=municipis_propers,
-                    tables_municipis_propers=tables_municipis_propers,
-                    tabla_estudi_oferta_propers=tabla_estudi_oferta_propers,
-                )
+                    generar_pdf_municipi_tot(
+                        selected_mun=selected_mun,
+                        # Producció
+                        table_mun_prod=table_mun_prod,
+                        table_mun_prod_y=table_mun_prod_y,
+                        table_mun_prod_pluri=table_mun_prod_pluri,
+                        table_mun_prod_uni=table_mun_prod_uni,
+                        selected_columns_ini=selected_columns_ini,
+                        selected_columns_fin=selected_columns_fin,
+                        # Compravendes
+                        table_mun_tr=table_mun_tr,
+                        table_mun_tr_y=table_mun_tr_y,
+                        # Preus
+                        table_mun_pr=table_mun_pr,
+                        table_mun_pr_y=table_mun_pr_y,
+                        # Superfície
+                        table_mun_sup=table_mun_sup,
+                        table_mun_sup_y=table_mun_sup_y,
+                        # Lloguer
+                        table_mun_llog=table_mun_llog,
+                        table_mun_llog_y=table_mun_llog_y,
+                        # Altres indicadors (ya los cargas en tu app)
+                        censo_2021=censo_2021,
+                        DT_mun_y=DT_mun_y,
+                        idescat_muns=idescat_muns,
+                        rentaneta_mun=rentaneta_mun,
+                        tabla_estudi_oferta = tabla_estudi_oferta,
+                        # Comparativa amb la província
+                        selected_prov=selected_prov,
+                        table_prov_prod_y=table_prov_prod_y,
+                        table_prov_tr_y=table_prov_tr_y,
+                        table_prov_pr_y=table_prov_pr_y,
+                        table_prov_llog_y=table_prov_llog_y,
+                        table_prov_q=table_prov_q,
+                        # Comparativa amb la capital de província
+                        selected_capital=selected_capital,
+                        table_cap_prod_y=table_cap_prod_y,
+                        table_cap_tr_y=table_cap_tr_y,
+                        table_cap_pr_y=table_cap_pr_y,
+                        table_cap_llog_y=table_cap_llog_y,
+                        table_cap_q=table_cap_q,
+                        # Comparativa amb la comarca
+                        selected_comarca=selected_comarca,
+                        table_comarca_prod_y=table_comarca_prod_y,
+                        table_comarca_tr_y=table_comarca_tr_y,
+                        table_comarca_pr_y=table_comarca_pr_y,
+                        table_comarca_llog_y=table_comarca_llog_y,
+                        table_comarca_q=table_comarca_q,
+                        # Comparativa amb els 10 municipis més propers
+                        municipis_propers=municipis_propers,
+                        tables_municipis_propers=tables_municipis_propers,
+                        tabla_estudi_oferta_propers=tabla_estudi_oferta_propers,
+                    )
 
     st.markdown("")
     st.subheader("INFORMES DE CONJUNTURA DEL SECTOR")
@@ -8924,18 +9763,24 @@ def _oferta_nom_provincia(codi_municipi):
 
 
 def _oferta_fig_mapa_oferta(gdf, locations, z, customdata, hovertemplate, zoom=6.35):
-    fig = go.Figure(go.Choroplethmapbox(
-        geojson=gdf.__geo_interface__,
-        locations=locations,
-        z=z,
-        featureidkey="properties._map_id",
-        colorscale=[[0, OFERTA_COLOR_CLAR], [1, OFERTA_COLOR_FOSC]],
-        marker_opacity=0.82,
-        marker_line_width=0.35,
-        customdata=customdata,
-        hovertemplate=hovertemplate,
-        zmin=0,
-    ))
+    # go.Choroplethmapbox, no go.Choroplethmap: Streamlit 1.37 (producció) porta un plotly.js anterior al 2.35 i no sap dibuixar
+    # el trace "choroplethmap", així que el mapa quedaria en blanc. Amb plotly >= 5.24 (p. ex. el de l'ordinador de desenvolupament)
+    # Python avisa a la consola que Choroplethmapbox és obsolet; s'amaga només aquest avís, perquè surt a cada mapa i no és cap error.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=DeprecationWarning, message=r".*choroplethmapbox.*")
+        trace = go.Choroplethmapbox(
+            geojson=gdf.__geo_interface__,
+            locations=locations,
+            z=z,
+            featureidkey="properties._map_id",
+            colorscale=[[0, OFERTA_COLOR_CLAR], [1, OFERTA_COLOR_FOSC]],
+            marker_opacity=0.82,
+            marker_line_width=0.35,
+            customdata=customdata,
+            hovertemplate=hovertemplate,
+            zmin=0,
+        )
+    fig = go.Figure(trace)
     fig.update_layout(
         title=dict(text=""),  # evita que st_plotly_chart (que fixa title.font sense text) mostri "undefined"
         # "white-bg" + capa ràster pròpia: és la manera d'usar un mapa base propi sense
@@ -9455,17 +10300,17 @@ def oferta_seccio_mapa_interactiu():
         "Preu m² útil": "Preu de venda per m² útil (€)",
     }
     dark_mode = st.session_state.get("theme") == "dark"
+    st.markdown('<div class="sel-centrat-anchor"></div>', unsafe_allow_html=True)
     tipus_mapa = st.radio("Tipus de mapa", ["Mapa de municipis", "Mapa d'habitatges en oferta"], horizontal=True, label_visibility="collapsed", key="oferta_tipus_mapa")
 
     if tipus_mapa == "Mapa de municipis":
-        with st.container(border=True):
-            left, mid, right = st.columns(3)
-            with left:
-                label = st.selectbox("Indicador", list(opc.keys()), key="oferta_mapa_indicador")
-            with mid:
-                any_mapa = st.selectbox("Any", [2025, 2026], index=1, key="oferta_mapa_any")
-            with right:
-                tipologia = st.selectbox("Tipologia", sorted(oferta_df_final["Tipologia"].dropna().str.lower().str.capitalize().unique().tolist()), key="oferta_mapa_tipologia")
+        left, mid, right, _v1 = st.columns((1, 1, 1, 1))
+        with left:
+            label = st.selectbox("Indicador", list(opc.keys()), key="oferta_mapa_indicador")
+        with mid:
+            any_mapa = st.selectbox("Any", [2025, 2026], index=1, key="oferta_mapa_any")
+        with right:
+            tipologia = st.selectbox("Tipologia", sorted(oferta_df_final["Tipologia"].dropna().str.lower().str.capitalize().unique().tolist()), key="oferta_mapa_tipologia")
 
         tipologia_upper = tipologia.upper()
         variable_mapa = opc[label]
@@ -9474,14 +10319,13 @@ def oferta_seccio_mapa_interactiu():
         oferta_titol_seccio("Mapa de municipis")
         mostra_mapa_folium(oferta_html_mapa_municipis(shapefile_mun, df_map, f"{label} · {tipologia.lower().capitalize()} · {any_mapa}", dark_mode))
     else:
-        with st.container(border=True):
-            left, right = st.columns(2)
-            with left:
-                any_punts = st.selectbox("Any", [2025, 2026], index=1, key="oferta_any_punts")
-            with right:
-                tipologies_punts = sorted(oferta_dades_totals["TIPOG"].dropna().unique().tolist())
-                index_tipologia = tipologies_punts.index("Habitatges plurifamiliars") if "Habitatges plurifamiliars" in tipologies_punts else 0
-                tipologia_punts = st.selectbox("Tipologia", tipologies_punts, index=index_tipologia, key="oferta_tipologia_punts")
+        left, right, _v1, _v2 = st.columns((1, 1, 1, 1))
+        with left:
+            any_punts = st.selectbox("Any", [2025, 2026], index=1, key="oferta_any_punts")
+        with right:
+            tipologies_punts = sorted(oferta_dades_totals["TIPOG"].dropna().unique().tolist())
+            index_tipologia = tipologies_punts.index("Habitatges plurifamiliars") if "Habitatges plurifamiliars" in tipologies_punts else 0
+            tipologia_punts = st.selectbox("Tipologia", tipologies_punts, index=index_tipologia, key="oferta_tipologia_punts")
 
         oferta_titol_seccio("Mapa d'habitatges en oferta")
         punts = oferta_preparar_punts_habitatges(oferta_dades_totals, any_punts, tipologia_punts)
@@ -9524,13 +10368,12 @@ if selected == "Estudi d'Oferta Obra Nova":
     oferta_selected = st.radio("Secció", OFERTA_PAGINES, horizontal=True, label_visibility="collapsed", key="oferta_menu")
 
     if oferta_selected == "Catalunya":
-        left, right = st.columns((1, 1))
-        with left:
-            selected_edition = st.radio("**Any**", OFERTA_EDICIONS, index=OFERTA_EDICIONS.index("2026"), horizontal=True, key="oferta_any_catalunya")
-        with right:
-            st.markdown("**Apartats**")
+        # L'edició i l'índex d'apartats, a la mateixa línia i centrats com un conjunt (sense títol).
+        with st.container():
+            st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
+            selected_edition = st.radio("Edició", OFERTA_EDICIONS, index=OFERTA_EDICIONS.index("2026"), horizontal=True, key="oferta_any_catalunya", label_visibility="collapsed")
             st.markdown(
-                '<div class="viab-toc">'
+                '<div class="viab-toc viab-toc-linia">'
                 '<a href="#oferta-cat-introduccio">Introducció</a>'
                 '<a href="#oferta-cat-caracteristiques">Característiques</a>'
                 '<a href="#oferta-cat-qualitats">Qualitats i equipaments</a>'
@@ -9604,20 +10447,20 @@ if selected == "Estudi d'Oferta Obra Nova":
             st.markdown(oferta_filedownload(taula_cat, "Estudi_oferta_Catalunya_APCE_2025_2026.xlsx"), unsafe_allow_html=True)
 
     if oferta_selected == "Províncies i àmbits":
-        left, center, right = st.columns((1, 1, 1))
-        with left:
-            selected_edition = st.radio("**Any**", OFERTA_EDICIONS, index=OFERTA_EDICIONS.index("2026"), horizontal=True, key="oferta_any_prov")
-        with center:
-            selected_option = st.radio("**Àrea geogràfica**", ["Províncies", "Àmbits territorials"], horizontal=True, key="oferta_geo_opcio")
+        with st.container():
+            st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
+            selected_edition = st.radio("Edició", OFERTA_EDICIONS, index=OFERTA_EDICIONS.index("2026"), horizontal=True, key="oferta_any_prov", label_visibility="collapsed")
+            selected_option = st.radio("Àrea geogràfica", ["Províncies", "Àmbits territorials"], horizontal=True, key="oferta_geo_opcio", label_visibility="collapsed")
         dades = oferta_dades_any(oferta_dades_2025, oferta_dades_2026, selected_edition)
+        right, _v1, _v2, _v3 = st.columns((1, 1, 1, 1))
         with right:
             if selected_option == "Províncies":
                 prov_names = sorted(dades["PROVINCIA"].dropna().unique().tolist())
-                selected_geo = st.selectbox("**Selecciona una província**", prov_names, index=prov_names.index("Barcelona") if "Barcelona" in prov_names else 0, key="oferta_prov_sel")
+                selected_geo = st.selectbox("Província", prov_names, index=prov_names.index("Barcelona") if "Barcelona" in prov_names else 0, key="oferta_prov_sel")
                 columna_geo = "PROVINCIA"
             else:
                 ambit_names = sorted(dades["TERRITORI"].dropna().unique().tolist())
-                selected_geo = st.selectbox("**Selecciona un àmbit territorial**", ambit_names, index=ambit_names.index("Metropolità") if "Metropolità" in ambit_names else 0, key="oferta_ambit_sel")
+                selected_geo = st.selectbox("Àmbit territorial", ambit_names, index=ambit_names.index("Metropolità") if "Metropolità" in ambit_names else 0, key="oferta_ambit_sel")
                 columna_geo = "TERRITORI"
 
         if selected_option == "Províncies":
@@ -9650,13 +10493,13 @@ if selected == "Estudi d'Oferta Obra Nova":
             oferta_mostra("Habitatges a la venda segons nombre de lavabos", oferta_grafic_lavabos(df_geo))
 
     if oferta_selected == "Municipis":
-        left, center = st.columns((0.8, 1.8))
-        with left:
-            selected_edition = st.radio("**Any**", OFERTA_EDICIONS, index=OFERTA_EDICIONS.index("2026"), horizontal=True, key="oferta_any_mun")
+        st.markdown('<div class="sel-centrat-anchor"></div>', unsafe_allow_html=True)
+        selected_edition = st.radio("Edició", OFERTA_EDICIONS, index=OFERTA_EDICIONS.index("2026"), horizontal=True, key="oferta_any_mun", label_visibility="collapsed")
         dades = oferta_dades_any(oferta_dades_2025, oferta_dades_2026, selected_edition)
+        center, _v1, _v2, _v3 = st.columns((1, 1, 1, 1))
         with center:
             mun_names = sorted(dades["Municipi"].dropna().unique().tolist())
-            selected_mun_oferta = st.selectbox("**Selecciona un municipi**", mun_names, index=mun_names.index("Barcelona") if "Barcelona" in mun_names else 0, key="oferta_mun_sel")
+            selected_mun_oferta = st.selectbox("Municipi", mun_names, index=mun_names.index("Barcelona") if "Barcelona" in mun_names else 0, key="oferta_mun_sel")
 
         oferta_titol_seccio(f"Municipi de {selected_mun_oferta}")
         st.write(oferta_text_resum_mun_dis(dades, selected_mun_oferta, "Municipi", selected_edition), unsafe_allow_html=True)
@@ -9718,14 +10561,14 @@ if selected == "Estudi d'Oferta Obra Nova":
             oferta_mostra("Evolució del preu venda mitjà per tipologia d'habitatge", oferta_grafic_evolucio(oferta_df_final, "Municipis", selected_mun_oferta, "Preu mitjà de venda de l'habitatge (€)", 2025, ed))
 
     if oferta_selected == "Districtes de Barcelona":
-        left, right = st.columns((1, 1))
-        with left:
-            selected_edition = st.radio("**Any**", OFERTA_EDICIONS, index=OFERTA_EDICIONS.index("2026"), horizontal=True, key="oferta_any_dis")
+        st.markdown('<div class="sel-centrat-anchor"></div>', unsafe_allow_html=True)
+        selected_edition = st.radio("Edició", OFERTA_EDICIONS, index=OFERTA_EDICIONS.index("2026"), horizontal=True, key="oferta_any_dis", label_visibility="collapsed")
         dades = oferta_dades_any(oferta_dades_2025, oferta_dades_2026, selected_edition)
         bcn = dades[(dades["Municipi"] == "Barcelona") & dades["Nom DIST"].notna()].copy()
+        right, _v1, _v2, _v3 = st.columns((1, 1, 1, 1))
         with right:
             dis_names = sorted(bcn["Nom DIST"].dropna().unique().tolist())
-            selected_dis = st.selectbox("**Selecciona un districte**", dis_names, index=0 if dis_names else None, key="oferta_dis_sel")
+            selected_dis = st.selectbox("Districte", dis_names, index=0 if dis_names else None, key="oferta_dis_sel")
 
         if not dis_names:
             oferta_titol_seccio("Districtes de Barcelona")
