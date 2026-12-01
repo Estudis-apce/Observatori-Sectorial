@@ -18,6 +18,7 @@
   --app-border-strong: rgba(193, 87, 30, 0.28);
   --app-focus: rgba(52, 35, 26, 0.35);
   --app-shadow: rgba(0, 0, 0, 0.12);
+  --app-bar-previous: #E49C6C;
 }
 
 #MainMenu {visibility: hidden;}
@@ -35,7 +36,7 @@ body { background-color: var(--app-bg); }
 .block-container {
   padding-left: clamp(16px, 4vw, 64px) !important;
   padding-right: clamp(16px, 4vw, 64px) !important;
-  padding-top: clamp(8px, 1.5vw, 24px) !important;
+  padding-top: 8px !important;
   max-width: 1500px;
   margin-left: auto;
   margin-right: auto;
@@ -65,12 +66,12 @@ body { background-color: var(--app-bg); }
    solts. El menú (radiogroup) que hi ha a dins queda sense la seva pròpia
    vora/fons perquè no es vegi una caixa dins d'una altra caixa.
    ========================================================================== */
-/* Streamlit posa un gap fix (16px) entre CADA element de la columna vertical,
-   inclosos els divs àncora buits (#dalt, theme-toggle-anchor, header-card-anchor)
-   que precedeixen la targeta. Es compensa amb un marge negatiu NOMÉS aquí, sense
-   tocar el gap global (que afectaria tota la resta de l'app). */
+/* La targeta de la capçalera comença arran de dalt: els elements invisibles que la precedeixen (els estils injectats i les
+   àncores #dalt i header-card-anchor) es treuen del flux perquè cap d'ells hi deixi l'espai de separació entre elements. */
+.element-container:has(~ .element-container #dalt),
+.element-container:has(#dalt),
 .element-container:has(.header-card-anchor) {
-  margin-top: -34px !important;
+  position: absolute !important;
 }
 .element-container:has(.header-card-anchor) + div[data-testid="stVerticalBlockBorderWrapper"] {
   border: 1px solid var(--app-border) !important;
@@ -1124,6 +1125,159 @@ html, body, [data-testid="stAppViewContainer"], section.main { scroll-behavior: 
   color: var(--app-text-inverse);
 }
 
+/* Targetes d'evolució de l'Estudi d'Oferta: xifra, variació (verd suau si puja, rosa suau si baixa) i una barra per any. */
+.oferta-targetes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 16px 0 22px 0;
+}
+@media (max-width: 640px) {
+  .oferta-targetes { grid-template-columns: minmax(0, 1fr); }
+}
+.oferta-targeta {
+  background: var(--app-surface-solid);
+  border: 1px solid var(--app-border);
+  border-radius: 12px;
+  box-shadow: 0 1px 4px var(--app-shadow);
+  padding: 12px 16px 14px 16px;
+  color: var(--app-text);
+  text-align: left;
+}
+.ot-titol { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; font-size: 0.85rem; font-weight: 700; }
+.ot-titol > small { font-weight: 400; font-size: 0.78rem; opacity: 0.75; }
+.ot-principal { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 2px 0 8px 0; }
+.ot-valor { font-size: 1.2rem; font-weight: 700; line-height: 1.4; }
+.ot-var {
+  display: inline-block;
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 2px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+/* Tons suaus amb text fosc del mateix color: es llegeixen igual en el tema clar i en el fosc. */
+.oferta-targeta .ot-puja, .ind-targeta .ot-puja { background: #E3EFE3; color: #2F6B45; }
+.oferta-targeta .ot-baixa, .ind-targeta .ot-baixa { background: #F7E4E1; color: #9C4238; }
+.oferta-targeta .ot-igual, .ind-targeta .ot-igual { background: #EEE8E1; color: #5C5148; }
+.ot-fila {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 0.8rem;
+}
+.ot-fila i { display: block; height: 8px; border-radius: 0 4px 4px 0; background: var(--app-bar-previous); }
+/* Dos tons de terracota: l'any triat amb el principal de l'app i l'anterior amb un de més suau. */
+.ot-fila.ot-actual i { background: var(--app-primary); }
+.ot-fila b { font-weight: 400; min-width: 76px; text-align: right; white-space: nowrap; }
+.ot-detall { border-top: 1px solid var(--app-border); margin-top: 10px; padding-top: 6px; }
+.ot-tipus {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 84px;
+  align-items: center;
+  gap: 10px;
+  margin-top: 5px;
+  font-size: 0.8rem;
+}
+.ot-tipus b { text-align: right; white-space: nowrap; }
+.ot-tipus > span:last-child { text-align: right; }
+
+/* Any de les targetes desglossades: un rètol petit entre dues ratlles, en lloc de la franja de color. */
+.any-linia {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 30px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--app-primary);
+}
+.any-linia::before, .any-linia::after { content: ""; flex: 1; height: 1px; background: var(--app-border-strong); }
+@media (max-width: 900px) { .any-linia { margin: 0; } }
+
+/* Targetes «total + desglossament» (Indicadors Territorials): el total sobre terracota i les parts al costat. */
+/* Files centrades: quan en una fila hi ha menys targetes de les que hi caben, queden al mig i no a l'esquerra. */
+.ind-grup {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px;
+  margin: 8px 30px 6px 30px;
+}
+.ind-grup > .ind-targeta { flex: 0 0 calc(50% - 7px); min-width: 0; }
+.ind-targeta {
+  display: grid;
+  grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
+  background: var(--app-surface-solid);
+  border: 1px solid var(--app-border);
+  border-radius: 12px;
+  box-shadow: 0 1px 4px var(--app-shadow);
+  overflow: hidden;
+  color: var(--app-text);
+  text-align: left;
+}
+/* Un sol indicador, sense parts: tota la targeta en terracota. Un sol grup: centrat i sense estirar-se. */
+.ind-targeta.ind-sola { grid-template-columns: minmax(0, 1fr); }
+.ind-grup.ind-una { width: min(720px, calc(100% - 60px)); margin-left: auto; margin-right: auto; }
+.ind-grup.ind-una > .ind-targeta { flex-basis: 100%; }
+/* Indicadors sense parts: fins a quatre per fila, d'amplada continguda. */
+.ind-grup.ind-soles > .ind-targeta { flex: 1 1 220px; max-width: 340px; }
+.ind-grup.ind-soles.ind-una { width: min(360px, calc(100% - 60px)); }
+.ind-grup.ind-soles.ind-una > .ind-targeta { max-width: none; }
+.ind-total {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 18px;
+  background: var(--app-primary);
+}
+.ind-targeta .ind-total > span:not(.ot-var) { color: var(--app-text-inverse); }
+.ind-total .ind-nom { font-weight: 700; }
+.ind-total > .ind-nom:only-child { font-size: 1rem; }
+.ind-nom { font-size: 0.8rem; line-height: 1.35; }
+.ind-xifra { font-size: 1.75rem; font-weight: 700; line-height: 1.2; }
+/* Període de la xifra o de la variació de l'any en curs («gen–set»). */
+.ind-periode { display: inline-block; margin-left: 6px; font-size: 0.72rem; font-weight: 400; letter-spacing: 0; opacity: 0.8; white-space: nowrap; }
+.ind-parts { display: flex; flex-direction: column; justify-content: center; padding: 4px 16px; }
+.ind-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  padding: 7px 0;
+}
+.ind-part + .ind-part { border-top: 1px solid var(--app-border); }
+/* Títol de cada part: rètol petit en majúscules i terracota, amb la xifra més gran a sota. */
+.ind-targeta .ind-part > .ind-nom {
+  grid-column: 1;
+  grid-row: 1;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--app-primary);
+}
+.ind-part > b { grid-column: 1; grid-row: 2; font-size: 1.15rem; line-height: 1.35; }
+.ind-part > .ot-var { grid-column: 2; grid-row: 1 / span 2; }
+.ind-barra { grid-column: 1 / -1; grid-row: 3; height: 5px; margin-top: 2px; border-radius: 99px; background: var(--app-border); overflow: hidden; }
+.ind-barra i { display: block; height: 5px; border-radius: 99px; background: var(--app-bar-previous); }
+@media (max-width: 900px) {
+  .ind-grup, .ind-grup.ind-una, .ind-grup.ind-soles.ind-una { width: auto; margin-left: 0; margin-right: 0; }
+  .ind-grup > .ind-targeta { flex-basis: 100%; }
+  .ind-grup.ind-soles:not(.ind-una) > .ind-targeta { flex: 0 0 calc(50% - 7px); max-width: none; }
+  .ind-grup.ind-soles.ind-una > .ind-targeta { flex-basis: 100%; }
+  /* Dues targetes per fila: el període passa sota la xifra, enganxat i sense sagnat. */
+  .ind-grup.ind-soles:not(.ind-una) .ind-periode { display: block; margin-left: 0; line-height: 1.2; }
+}
+@media (max-width: 420px) {
+  .ind-targeta { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* Línia fina entre les files d'indicadors de la fitxa de província. */
 .prov-sep {
   border: none;
@@ -1205,6 +1359,12 @@ html, body, [data-testid="stAppViewContainer"], section.main { scroll-behavior: 
 .element-container:has(.sel-centrat-anchor) + .element-container [role="radiogroup"] {
   margin-left: auto;
   margin-right: auto;
+}
+/* Quan el control porta rètol visible (p. ex. «Rànquings»), el rètol també va centrat. */
+.element-container:has(.sel-centrat-anchor) + .element-container [data-testid="stWidgetLabel"] {
+  justify-content: center;
+  text-align: center;
+  width: 100%;
 }
 [data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) {
   flex-direction: row !important;
@@ -1340,4 +1500,305 @@ html, body, [data-testid="stAppViewContainer"], section.main { scroll-behavior: 
   min-height: 46px;
   font-size: 1.02rem;
   font-weight: 700;
+}
+
+/* Bloc de taules: una barra amb l'interruptor Trimestral/Anual a l'esquerra i el botó d'Excel a la dreta; a sota, la taula triada.
+   El botó és de contorn (no ple) perquè no competeixi amb les dades. */
+.element-container:has(.excel-pantalla-barra) {
+  margin-bottom: 0;
+}
+.excel-pantalla-barra {
+  display: flex;
+  justify-content: flex-end;
+  /* Streamlit resta 16 px al marge inferior dels contenidors de markdown: es compensa perquè la barra mesuri el que fa de veritat
+     i quedi centrada, a l'alçada de l'interruptor que té al costat. */
+  margin: 0 0 16px;
+}
+.excel-pantalla-barra .download-button {
+  background-color: transparent;
+  color: var(--app-primary);
+  border: 1px solid var(--app-primary);
+  padding: 7px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 9px;
+}
+.excel-pantalla-barra .download-button:hover {
+  background-color: var(--app-primary);
+  color: var(--app-text-inverse);
+}
+
+/* Títol dels gràfics d'Indicadors Territorials: encapçalament a sobre del gràfic (abans, un títol de 13 px dins la figura), amb
+   una barreta terracota a sota. El contenidor de markdown de Streamlit resta 16 px al seu marge inferior; el marge negatiu de
+   dins aproxima el títol al seu gràfic. */
+.grafic-titol {
+  font-size: 1.12rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--app-text);
+  text-align: left;
+  margin: 30px 0 0;   /* aire a sobre: separa el títol de la taula o del gràfic anterior */
+}
+.grafic-titol::after {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 3px;
+  margin-top: 7px;
+  border-radius: 2px;
+  background: var(--app-primary);
+}
+
+/* Barra de pestanyes dels gràfics (Evolució / Per tipologia / Per superfície, o la tipologia de compravendes): més aire a sobre, perquè
+   no quedi enganxada a la taula de damunt. */
+.element-container:has(.grafics-pestanyes-anchor) + .element-container {
+  margin-top: 34px;   /* l'àncora s'amaga (display:none): l'aire va a la barra que la segueix */
+}
+
+/* ==========================================================================
+   SELECTORS: any amb fletxes (◀ 2026 ▶) i desplegables més nets
+   ========================================================================== */
+.any-stepper-etiqueta {
+  font-size: 0.8rem;
+  font-weight: 600;
+  opacity: 0.8;
+  text-align: left;
+  /* Streamlit resta 16 px al marge inferior dels contenidors de markdown: es compensa (i 8 px més de separació) perquè la caixa de
+     les fletxes quedi a l'alçada exacta de la dels desplegables del costat. */
+  margin: 0 0 24px;
+}
+.element-container:has(.any-stepper-anchor) {
+  display: none;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .any-stepper-anchor) {
+  gap: 0;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .any-stepper-anchor) [data-testid="stHorizontalBlock"] {
+  align-items: center;
+  gap: 0;
+  border: 1px solid var(--app-border-strong);
+  border-radius: 8px;
+  background: var(--app-surface-solid);
+  min-height: 40px;
+  padding: 0 2px;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .any-stepper-anchor) [data-testid="stButton"] button {
+  background: transparent;
+  color: var(--app-primary);
+  border: none;
+  box-shadow: none;
+  min-height: 34px;
+  padding: 0;
+  font-size: 0.95rem;
+  border-radius: 6px;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .any-stepper-anchor) [data-testid="stButton"] button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--app-primary) 12%, transparent);
+  color: var(--app-primary);
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .any-stepper-anchor) [data-testid="stButton"] button:disabled {
+  opacity: 0.3;
+}
+.any-stepper-valor {
+  margin: 0 0 8px;   /* compensa (en part) el -16 px que Streamlit resta al marge inferior del markdown */
+  position: relative;
+  top: 4px;          /* i els 4 px que encara falten perquè el número quedi centrat amb les fletxes */
+  text-align: center;
+  font-weight: 700;
+  font-size: clamp(0.78rem, 0.7rem + 0.3vw, 0.95rem);   /* la mateixa que els botons de la fila */
+  color: var(--app-text);
+}
+
+/* Llista oberta dels desplegables (municipi, comarca, província...): text a l'esquerra, resalt suau en passar-hi per damunt, la
+   triada amb el color de marca i una marca ✓, i una ombra lleugera. Substitueix el bloc daurat i el text centrat d'abans. */
+[data-baseweb="popover"] ul[role="listbox"] {
+  border-radius: 10px;
+  padding: 4px;
+  box-shadow: 0 6px 18px var(--app-shadow) !important;
+  border: 1px solid var(--app-border) !important;
+}
+[data-baseweb="popover"] [role="option"] {
+  text-align: left !important;
+  justify-content: flex-start !important;
+  border-radius: 7px;
+  padding: 7px 10px !important;
+  margin: 1px 0;
+}
+[data-baseweb="popover"] [role="option"] * {
+  text-align: left !important;
+  justify-content: flex-start !important;
+}
+[data-baseweb="popover"] [role="option"]:hover {
+  background-color: color-mix(in srgb, var(--app-primary) 12%, transparent) !important;
+}
+/* BaseWeb marca amb aria-selected tant l'opció triada com la que queda ressaltada pel teclat o per la cerca (la primera de les
+   filtrades), així que només es tinta; sense ✓ ni negreta, que farien creure que és la triada. */
+[data-baseweb="popover"] [role="option"][aria-selected="true"] {
+  background-color: color-mix(in srgb, var(--app-primary) 10%, transparent) !important;
+}
+[data-baseweb="popover"] ul[role="listbox"] {
+  max-height: 300px;
+}
+
+/* Desplegables amb cerca (municipi, comarca): lupa a l'esquerra del camp. */
+.element-container:has(.selector-cerca-anchor) {
+  display: none;
+}
+.element-container:has(.selector-cerca-anchor) + .element-container [data-baseweb="select"] > div:first-child {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23C1571E' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><circle cx='11' cy='11' r='7'/><line x1='21' y1='21' x2='16.5' y2='16.5'/></svg>");
+  background-repeat: no-repeat;
+  background-position: 10px center;
+  padding-left: 22px;
+}
+
+/* Dins de la fila de selectors (barra d'indicador + any), l'estepper de l'any té una amplada fixa, com un botó més de la fila. */
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) [data-testid="stVerticalBlock"]:has(> .element-container .any-stepper-anchor) {
+  width: 170px;
+  min-width: 170px;
+}
+
+/* Mòbil: l'estepper de l'any es manté en una sola fila (◀ 2026 ▶; sense això Streamlit apila les columnes), la barra d'indicador pot
+   encongir-se i passar a una segona línia dins de la fila de selectors, i les columnes buides no deixen forats. */
+[data-testid="stVerticalBlock"]:has(> .element-container .any-stepper-anchor) [data-testid="stHorizontalBlock"] {
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .any-stepper-anchor) [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+  width: auto !important;
+  min-width: 0 !important;
+  flex: 1 1 0 !important;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .any-stepper-anchor) [data-testid="stHorizontalBlock"] > [data-testid="column"]:nth-child(2) {
+  flex: 2 1 0 !important;
+}
+@media (max-width: 640px) {
+  [data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) > .element-container,
+  [data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) [data-testid="stRadio"] {
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+  [data-testid="stHorizontalBlock"] > [data-testid="column"]:has([data-testid="stVerticalBlock"]:empty) {
+    display: none;
+  }
+}
+
+/* Fila única de selectors: el desplegable de territori (o d'indicador, al mapa) té amplada fixa, com la resta de controls. */
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) > .element-container:has([data-testid="stSelectbox"]) {
+  width: 250px !important;
+  flex: 0 0 250px;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) > .element-container:has([data-testid="stSelectbox"]) [data-testid="stSelectbox"] {
+  width: 100% !important;   /* Streamlit li posa en línia l'ample del contenidor de la fila */
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) > .element-container:has([data-testid="stCheckbox"]) {
+  flex: 0 0 auto;
+  width: auto !important;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) [data-testid="stCheckbox"] {
+  width: auto !important;
+}
+@media (max-width: 640px) {
+  [data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) > .element-container:has([data-testid="stSelectbox"]) {
+    width: 100% !important;
+    flex: 1 1 100%;
+  }
+}
+
+/* Fila única de selectors: tots els controls fan 42 px d'alt i queden centrats a la mateixa línia. El commutador de comparativa
+   portava un marge superior pensat per a la fila antiga (al costat d'un desplegable amb etiqueta), que aquí el baixava. */
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) > .element-container [data-testid="stCheckbox"] {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  min-height: 0;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) > .element-container [data-testid="stCheckbox"] label {
+  min-height: 42px !important;
+  box-sizing: border-box;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) [data-testid="stSelectbox"] [data-baseweb="select"] > div:first-child {
+  min-height: 42px;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) [role="radiogroup"] {
+  min-height: 42px;
+  box-sizing: border-box;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor) [data-testid="stVerticalBlock"]:has(> .element-container .any-stepper-anchor) [data-testid="stHorizontalBlock"] {
+  min-height: 42px;
+  box-sizing: border-box;
+}
+
+/* ==========================================================================
+   NIVELLS DELS SELECTORS (Indicadors Territorials; àncora .filtres-anchor)
+   Nivell 1 (Venda | Lloguer | Demografia): terracota ple, com sempre. Nivell 2 (territori, indicador i any): dins d'un panell de
+   filtres suau. La comparativa canvia el mode de la pantalla: va a la mateixa línia però fora del panell, amb un separador.
+   El que està triat es marca a tot arreu amb el mateix color d'èmfasi.
+   ========================================================================== */
+[data-testid="stVerticalBlock"]:has(> .element-container .filtres-anchor) {
+  width: fit-content !important;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 8px 10px;
+  border: 1px solid var(--app-border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--app-primary) 7%, var(--app-surface-solid));
+}
+/* A la comparativa els filtres de la fitxa s'amaguen: el panell buit també. */
+[data-testid="stVerticalBlock"]:has(> .element-container .filtres-anchor):not(:has([data-testid="stSelectbox"], [role="radiogroup"], button)) {
+  display: none;
+}
+/* (a la comparativa no hi ha filtres a la fila, i llavors tampoc separador) */
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor):has(.filtres-anchor):has([data-testid="stSelectbox"]) > .element-container:has([data-testid="stCheckbox"]) {
+  margin-left: 6px;
+  padding-left: 18px;
+  border-left: 1px solid var(--app-border-strong);
+}
+@media (max-width: 640px) {
+  [data-testid="stVerticalBlock"]:has(> .element-container .filtres-anchor) {
+    width: 100% !important;
+  }
+  [data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor):has(.filtres-anchor) > .element-container:has([data-testid="stCheckbox"]) {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+
+/* El que no és un filtre (índex d'apartats de l'Estudi d'Oferta, botó de generar l'informe) va fora del panell, amb separador. */
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor):has(.filtres-anchor) > .element-container:has([role="radiogroup"][aria-label="Apartat"]),
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor):has(.filtres-anchor) > .element-container:has([data-testid="stButton"]) {
+  margin-left: 6px;
+  padding-left: 18px;
+  border-left: 1px solid var(--app-border-strong);
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor):has(.filtres-anchor) > .element-container [data-testid="stButton"] button {
+  min-height: 42px;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  [data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor):has(.filtres-anchor) > .element-container:has([role="radiogroup"][aria-label="Apartat"]),
+  [data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor):has(.filtres-anchor) > .element-container:has([data-testid="stButton"]) {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+
+/* El botó de fora del panell (generar l'informe) ha de mesurar només el que ocupa: Streamlit li dona l'ample de la fila i el feia
+   baixar a una segona línia, amb el separador a l'esquerra de tot. */
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor):has(.filtres-anchor) > .element-container:has([data-testid="stButton"]) {
+  width: auto !important;
+  flex: 0 0 auto;
+}
+[data-testid="stVerticalBlock"]:has(> .element-container .sel-fila-anchor):has(.filtres-anchor) > .element-container [data-testid="stButton"] {
+  width: auto !important;
+}
+
+/* Notes i línies «Font: …» (st.caption): Streamlit les pinta amb el text del tema clar, que en mode fosc gairebé no es llegia.
+   Segueixen el color de text de l'app, atenuat. */
+[data-testid="stCaptionContainer"] {
+  color: var(--app-text) !important;
+  opacity: 0.75;
+}
+[data-testid="stCaptionContainer"] p {
+  color: inherit !important;
 }
