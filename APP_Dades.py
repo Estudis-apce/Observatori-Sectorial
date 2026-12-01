@@ -708,7 +708,8 @@ FONTS_INDICADORS = {
         "Producció": "MIVAU",
         "Compravendes": "INE",
         "Preus": "MIVAU (valor tasat) i INE (índex de preus de l'habitatge)",
-        "Províncies": "MIVAU (habitatges iniciats, qualificacions d'HPO i preu de l'habitatge lliure, valor tasat); INE (compravendes d'habitatge, població i llars)",
+        "Sòl": "MIVAU",
+        "Províncies": "MIVAU (habitatges iniciats, qualificacions d'HPO, preu de l'habitatge lliure, valor tasat, i transaccions i preu del sòl); INE (compravendes d'habitatge, població i llars)",
     },
     "Catalunya": {
         "Mercat laboral": "EPA (INE) (població ocupada i ocupació del sector de la construcció); IDESCAT a partir de les xifres "
@@ -948,9 +949,10 @@ def html_targetes(recollides, panells=None):
     def _targeta(total, parts):
         files = ""
         valor_total = _numero_es(total["xifra"])
+        graella = any(barra == "graella" for _, _, barra in parts)   # moltes parts sense barra: en tres columnes
         for nom, part, barra in parts:
             pes_html = ""
-            if barra:
+            if barra and barra != "graella":
                 v = _numero_es(part["xifra"])
                 if barra == "percentatge":
                     pes = v or 0
@@ -964,7 +966,7 @@ def html_targetes(recollides, panells=None):
         return (f'<div class="ind-targeta{"" if files else " ind-sola"}"><div class="ind-total">{_nom(total["titol"], total["ajuda"])}'
                 + (f'<span class="ind-xifra">{total["xifra"]}{_periode_targeta(per_xifra)}</span>' if total["xifra"] != "" else "")
                 + f'{_pastilla_targeta(total["delta"], total["color"], per_var)}</div>'
-                + (f'<div class="ind-parts">{files}</div>' if files else "") + "</div>")
+                + (f'<div class="ind-parts{" ind-graella" if graella else ""}">{files}</div>' if files else "") + "</div>")
 
     # Les targetes soltes van en files de fins a quatre i les que tenen parts, de dues en dues. Cada tipus va junt (no
     # intercalats, que deixaria files mig buides), començant pel de la primera targeta.
@@ -998,7 +1000,20 @@ def targetes_agrupades(panells=None):
 
 
 # Com s'agrupen les targetes quan l'etiqueta no ho diu sola. Cada línia: (total, [(part, nom que es mostra)], barra de pes).
+# Sòl (Espanya). Trams de mida del municipi de les sèries del MIVAU: (codi, nom a les taules, nom curt a la targeta i als gràfics).
+_SOL_MIDES = (("m1", "menys de 1.000 hab.", "< 1.000 hab."), ("m2", "1.000 a 5.000 hab.", "1.000–5.000 hab."),
+              ("m3", "5.000 a 10.000 hab.", "5.000–10.000 hab."), ("m4", "10.000 a 50.000 hab.", "10.000–50.000 hab."),
+              ("m5", "més de 50.000 hab.", "> 50.000 hab."))
+# (prefix de la sèrie, nom del total, nom curt amb què comencen les seves parts: «Valor: persona física»).
+_SOL_OPERACIONS = (("trsol", "Transaccions de sòl", "Transaccions"), ("vsol", "Valor de les transaccions (milers €)", "Valor"),
+                   ("supsol", "Superfície transmesa (milers m²)", "Superfície transmesa"))
+_SOL_COMPRADORS = (("pf", "Persona física"), ("pj", "Persona jurídica"))
+_SOL_PREU = "Preu mitjà del sòl (€/m²)"
+
+
 PANELLS = {
+    "sol": [(nom, [(f"{curt}: {c.lower()}", c) for _, c in _SOL_COMPRADORS], True) for _, nom, curt in _SOL_OPERACIONS]
+           + [(_SOL_PREU, [(f"Preu: {llarg}", curt) for _, llarg, curt in _SOL_MIDES], "graella")],
     "ipc": [("Inflació (", [("Inflació subjacent", "Inflació subjacent"), ("Índex de Garantia", "Índex de Garantia de Competitivitat"),
                             ("Índex de Referència", "Índex de Referència d'Actualització de Rendes")], False)],
     "euribor": [("Euríbor a 1 any", [("Euríbor a 3 mesos", "Euríbor a 3 mesos"), ("Euríbor a 6 mesos", "Euríbor a 6 mesos"),
@@ -5566,7 +5581,11 @@ def _zero_es_dada(etiqueta):
     tidificada, sense la taula anual amb què _operacio_any_obert() calibra. S'ha
     comprovat que la regla coincideix amb aquella calibració a totes les columnes
     on es poden comparar les dues."""
-    return not any(p in str(etiqueta).lower() for p in _NIVELL_PARAULES)
+    nom = str(etiqueta).lower()
+    # La superfície de sòl transmesa se suma (és el que s'ha venut al trimestre), no és una mitjana com la superfície d'un habitatge.
+    if nom.startswith("superfície transmesa"):
+        return True
+    return not any(p in nom for p in _NIVELL_PARAULES)
 
 
 def table_trim(data_ori, year_ini, rounded=False, formated=True):
@@ -5673,8 +5692,8 @@ shapefile_prov = load_shp_prov(SHAPEFILE_PROV)
 
 
 # Indicadors provincials d'Espanya (mapa interactiu i secció Espanya > Províncies): etiqueta ->
-# (prefix de les sèries de DT_terr_y, font). Només n'hi ha sis: són les úniques sèries que les fonts
-# publiquen per província (la resta d'indicadors d'Espanya són nacionals o per comunitat autònoma).
+# (prefix de les sèries de DT_terr_y, font). Només n'hi ha vuit: són les sèries per província que fa
+# servir l'app (la resta d'indicadors d'Espanya són nacionals o per comunitat autònoma).
 PROV_ES_INDICADORS = {
     "Habitatges iniciats": ("inivivmivau_", FONTS_INDICADORS["Espanya"]["Producció"]),
     "Qualificacions provisionals d'HPO": ("calprov_", FONTS_INDICADORS["Espanya"]["Producció"]),
@@ -5682,6 +5701,8 @@ PROV_ES_INDICADORS = {
     "Compravendes d'obra nova": ("trvivnine_", FONTS_INDICADORS["Espanya"]["Compravendes"]),
     "Compravendes de segona mà": ("trvivsine_", FONTS_INDICADORS["Espanya"]["Compravendes"]),
     "Preu de l'habitatge lliure per m²": ("prvivlfom_", "MIVAU (valor tasat)"),
+    "Transaccions de sòl": ("trsolfom_", FONTS_INDICADORS["Espanya"]["Sòl"]),
+    "Preu mitjà del sòl per m²": ("prsolfom_", FONTS_INDICADORS["Espanya"]["Sòl"]),
 }
 
 
@@ -6254,6 +6275,8 @@ def _viab_number_input(label, key, default, min_value=0.0, decimals=0, help=None
     return st.session_state[val_key]
 
 _PROV_ES_PREU = "Preu de l'habitatge lliure per m²"
+_PROV_ES_PREU_SOL = "Preu mitjà del sòl per m²"
+_PROV_ES_PREUS = (_PROV_ES_PREU, _PROV_ES_PREU_SOL)   # en €/m² i sense rànquing per habitant
 
 
 def _prov_es_valors(serie, any_):
@@ -6486,7 +6509,7 @@ def seccio_provincies_espanya(any_sel, nom_fx):
     """Espanya > Províncies: els indicadors d'una província (la que es tria a dalt) amb la mateixa
     estructura que la resta de pestanyes -- targetes (3x2), taula anual -- i, a sota, una fila per
     indicador amb tres gràfics: l'evolució de la província i el rànquing entre les 50 províncies en valor
-    absolut i per 1.000 habitants. Hi ha sis sèries provincials (PROV_ES_INDICADORS). El mapa de totes
+    absolut i per 1.000 habitants. Hi ha vuit sèries provincials (PROV_ES_INDICADORS). El mapa de totes
     les províncies és al Mapa interactiu."""
     any_sel = int(any_sel)
     noms = shapefile_prov.set_index("codi")["nom"]
@@ -6497,13 +6520,14 @@ def seccio_provincies_espanya(any_sel, nom_fx):
     series["Població"] = serie_prov_es(DT_terr_y, "poptott_ecp_", "Població")
     series["Llars"] = serie_prov_es(DT_terr_y, "hogares_", "Llars")
     nacional = DT_terr_y.assign(_any=pd.to_numeric(DT_terr_y["Fecha"], errors="coerce")).dropna(subset=["_any"])
-    preu_esp = pd.Series(pd.to_numeric(nacional["prvivlfom_Nacional"], errors="coerce").to_numpy(),
-                         index=nacional["_any"].astype(int)).replace(0, np.nan)
+    preu_esp, preu_sol_esp = (pd.Series(pd.to_numeric(nacional[col], errors="coerce").to_numpy(),
+                                        index=nacional["_any"].astype(int)).replace(0, np.nan)
+                              for col in ("prvivlfom_Nacional", "prsolfom_Nacional"))
 
     st.subheader(f"INDICADORS DE LA PROVÍNCIA: {nom_fx.upper()}")
     st.markdown(f'<div class="any-linia">ANY {any_sel}</div>', unsafe_allow_html=True)
 
-    # ---- Targetes (3x2): valor de l'any i variació (la posició és als rànquings de sota) ----------------
+    # ---- Targetes (de dues en dues): valor de l'any i variació (la posició és als rànquings de sota) ----
     with targetes_agrupades(PANELLS["provincia_es"]):
         for i in range(0, len(labels), 2):
             for col_ui, lab in zip(st.columns((1, 1)), labels[i:i + 2]):
@@ -6511,14 +6535,14 @@ def seccio_provincies_espanya(any_sel, nom_fx):
                     v_totes = _prov_es_valors(series[lab], any_sel)
                     v = v_totes.get(codi_fx, np.nan)
                     var = _prov_es_variacio(series[lab], any_sel).get(codi_fx, np.nan)
-                    es_preu = lab == _PROV_ES_PREU
+                    es_preu = lab in _PROV_ES_PREUS
                     st_metric(label=f"**{lab}**", value="No disponible" if pd.isna(v) else f"{v:,.0f}{' €/m²' if es_preu else ''}",
                               delta=None if pd.isna(var) else f"{var:.1f}%")
 
     # ---- Dades anuals de la província -----------------------------------------------------------
     fx = pd.DataFrame({lab: series[lab][codi_fx] for lab in labels + ["Població", "Llars"]}).loc[:any_sel]
     fx.index.name = "Any"
-    taula_fx = fx.T.rename(index={_PROV_ES_PREU: f"{_PROV_ES_PREU} (€/m²)"})
+    taula_fx = fx.T.rename(index={lab: f"{lab} (€/m²)" for lab in _PROV_ES_PREUS})
     taula_fx.columns = [str(c) for c in taula_fx.columns]
     st.markdown("")
     st.markdown("")
@@ -6539,7 +6563,7 @@ def seccio_provincies_espanya(any_sel, nom_fx):
     st.subheader("EVOLUCIÓ I COMPARATIVA PER INDICADOR")
     # Un indicador per pestanya (abans, sis files seguides amb divuit gràfics); només es calcula la triada. Amb
     # GRAFICS_EN_PESTANYES = False hi tornen a ser totes les files, una sota l'altra.
-    _indicadors = ["Habitatges iniciats", "Qualificacions HPO", "Compravendes", "Preus", "Població", "Llars"]
+    _indicadors = ["Habitatges iniciats", "Qualificacions HPO", "Compravendes", "Preus", "Sòl", "Població", "Llars"]
     # Streamlit oblida un widget que no es pinta: així el «Rànquing de» de compravendes es recorda en canviar de pestanya.
     if "espanya_prov_cv_tipus" in st.session_state:
         st.session_state["espanya_prov_cv_tipus"] = st.session_state["espanya_prov_cv_tipus"]
@@ -6589,7 +6613,7 @@ def seccio_provincies_espanya(any_sel, nom_fx):
         v_fx = _prov_es_valors(series[lab_valor], any_sel).get(codi_fx, np.nan)
         var_fx = _prov_es_variacio(series[lab_valor], any_sel).get(codi_fx, np.nan)
         if pd.notna(v_fx):
-            chips = _tag_prov(f"{prefix_chip}{any_sel}", f"{_fmt_prov_n(v_fx)}{' €/m²' if lab_valor == _PROV_ES_PREU else ''}", True)
+            chips = _tag_prov(f"{prefix_chip}{any_sel}", f"{_fmt_prov_n(v_fx)}{' €/m²' if lab_valor in _PROV_ES_PREUS else ''}", True)
             if pd.notna(var_fx):
                 chips += _tag_prov(f"vs {any_sel - 1}", _fmt_prov_var_fletxa(var_fx))
             st.markdown(f'<div class="prov-etiquetes">{chips}</div>', unsafe_allow_html=True)
@@ -6636,6 +6660,18 @@ def seccio_provincies_espanya(any_sel, nom_fx):
                   _prov_es_valors(series[_PROV_ES_PREU], any_sel).rename(index=noms), None,
                   "Variació anual (%)", _prov_es_variacio(series[_PROV_ES_PREU], any_sel).rename(index=noms), 1)
 
+    # Sòl: les transaccions, com els altres recomptes; el preu, com el de l'habitatge (variació anual en lloc de per habitant).
+    if "Sòl" in triats:
+        lab_tr = "Transaccions de sòl"
+        _cap_fila(lab_tr)
+        _cos_fila(lab_tr, bar_plotly(fx, [lab_tr], f"Evolució · {nom_fx}", "", anys_fx, any_sel),
+                  _prov_es_valors(series[lab_tr], any_sel).rename(index=noms), _per_mil(lab_tr))
+        _cap_fila(_PROV_ES_PREU_SOL)
+        preu_sol = pd.DataFrame({nom_fx: fx[_PROV_ES_PREU_SOL], "Espanya": preu_sol_esp.reindex(fx.index)})
+        _cos_fila(_PROV_ES_PREU_SOL, line_plotly(preu_sol, [nom_fx, "Espanya"], f"Evolució del preu del sòl (€/m²) · {nom_fx}", "", "Any", replace_0=True),
+                  _prov_es_valors(series[_PROV_ES_PREU_SOL], any_sel).rename(index=noms), None,
+                  "Variació anual (%)", _prov_es_variacio(series[_PROV_ES_PREU_SOL], any_sel).rename(index=noms), 1)
+
     # Població: evolució, rànquing de població i de creixement anual.
     if "Població" in triats:
         _cap_fila("Població")
@@ -6665,6 +6701,82 @@ def seccio_provincies_espanya(any_sel, nom_fx):
             st.info("Les llars només estan disponibles a partir del 2014.")
 
 
+def seccio_sol_espanya(any_sel):
+    """Espanya > Sector residencial > Sòl: transaccions, valor i superfície del sòl (total, per tipus de comprador i, les
+    transaccions, per mida del municipi) i preu mitjà (total i per mida del municipi). Sèries trimestrals i anuals del MIVAU."""
+    min_year = 2008
+
+    def _taules(series):
+        crus, noms = [c for c, _ in series], [n for _, n in series]
+        trimestral = tidy_Catalunya(DT_terr, ["Fecha"] + crus, f"{min_year}-01-01", f"{max_year}-12-31", ["Data"] + noms)
+        anual = tidy_Catalunya_anual(DT_terr_y, ["Fecha"] + crus, min_year, annual_upper_bound(crus[0]), ["Any"] + noms)
+        return trimestral, anual
+
+    moviment = []
+    for pre, nom, curt in _SOL_OPERACIONS:
+        moviment.append((f"{pre}fom_Nacional", nom))
+        moviment += [(f"{pre}{c}fom_Nacional", f"{curt}: {t.lower()}") for c, t in _SOL_COMPRADORS]
+    per_mida = [f"Transaccions: {llarg}" for _, llarg, _ in _SOL_MIDES]
+    moviment += [(f"trsol{m}fom_Nacional", nom) for (m, _, _), nom in zip(_SOL_MIDES, per_mida)]
+    preu_per_mida = [f"Preu: {llarg}" for _, llarg, _ in _SOL_MIDES]
+    preus = [("prsolfom_Nacional", _SOL_PREU)] + [(f"prsol{m}fom_Nacional", nom) for (m, _, _), nom in zip(_SOL_MIDES, preu_per_mida)]
+    q, y = _taules(moviment)
+    qp, yp = _taules(preus)
+
+    st.subheader("SÒL A ESPANYA")
+    st.markdown(f'<div class="any-linia">ANY {any_sel}</div>', unsafe_allow_html=True)
+    with targetes_agrupades(PANELLS["sol"]):
+        # Primer cada total i després les seves parts (les transaccions per mida del municipi només van a les taules i als gràfics).
+        for anual, trimestral, columnes in ((y, q, [c for c in q.columns if c not in per_mida]), (yp, qp, list(qp.columns))):
+            for col in columnes:
+                st_metric(label=col, value=f"""{indicator_year(anual, trimestral, str(any_sel), col, "level"):,.0f}""",
+                          delta=f"""{indicator_year(anual, trimestral, str(any_sel), col, "var")}%""")
+
+    st.markdown("")
+    st.markdown("")
+    mostra_bloc_taules([
+        taula_bloc(lambda: table_trim(q, TAULES_PANTALLA_ANY_INICI).to_html(), table_trim(q, 2008), "Sòl_Espanya.xlsx"),
+        taula_bloc(lambda: table_year(y, 2014).to_html(), table_year(y, 2008), "Sòl_Espanya_anual.xlsx"),
+    ])
+    st.subheader("PREU MITJÀ DEL SÒL (€/M\u00b2)")
+    st.markdown(f'<div class="any-linia">ANY {any_sel}</div>', unsafe_allow_html=True)
+    mostra_bloc_taules([
+        taula_bloc(lambda: table_trim(qp, TAULES_PANTALLA_ANY_INICI).to_html(), table_trim(qp, 2008), "Preu sòl_Espanya.xlsx"),
+        taula_bloc(lambda: table_year(yp, 2014).to_html(), table_year(yp, 2008), "Preu sòl_Espanya_anual.xlsx"),
+    ])
+
+    # Als gràfics les sèries porten el nom curt: el títol ja diu de què són.
+    def _curt(taula, columnes, noms):
+        return taula[columnes].set_axis(noms, axis=1), list(noms)
+
+    compradors = [t for _, t in _SOL_COMPRADORS]
+    trams = [curt for _, _, curt in _SOL_MIDES]
+
+    def _per_comprador(taula, operacio, total=False):
+        _, nom, curt = operacio
+        columnes = ([nom] if total else []) + [f"{curt}: {c.lower()}" for c in compradors]
+        return _curt(taula, columnes, (["Total"] if total else []) + compradors)
+
+    def _grafic(funcio, taula_noms, *args, **kwargs):
+        return lambda: st_plotly_chart(funcio(taula_noms[0], taula_noms[1], *args, **kwargs), use_container_width=True, responsive=True)
+
+    tr, valor, superficie = _SOL_OPERACIONS
+    grafics_en_pestanyes("sol_espanya", [
+        ("Transaccions",
+         _grafic(line_plotly, _per_comprador(q, tr, total=True), "Evolució trimestral de les transaccions de sòl", "Nombre de transaccions"),
+         _grafic(stacked_bar_plotly, _per_comprador(y, tr), "Evolució anual de les transaccions de sòl per tipus de comprador", "Nombre de transaccions", min_year)),
+        ("Preu",
+         _grafic(line_plotly, _curt(qp, [_SOL_PREU], ["Preu mitjà del sòl"]), "Evolució trimestral del preu mitjà del sòl", "€/m\u00b2"),
+         _grafic(bar_plotly, _curt(yp, [_SOL_PREU], ["Preu mitjà del sòl"]), "Evolució anual del preu mitjà del sòl", "€/m\u00b2", min_year)),
+        ("Valor i superfície",
+         _grafic(stacked_bar_plotly, _per_comprador(y, valor), "Evolució anual del valor de les transaccions de sòl per tipus de comprador", "Milers €", min_year),
+         _grafic(stacked_bar_plotly, _per_comprador(y, superficie), "Evolució anual de la superfície de sòl transmesa per tipus de comprador", "Milers m\u00b2", min_year)),
+        ("Mida del municipi",
+         _grafic(stacked_bar_plotly, _curt(y, per_mida, trams), "Evolució anual de les transaccions de sòl per mida del municipi", "Nombre de transaccions", min_year),
+         _grafic(line_plotly, _curt(yp, preu_per_mida, trams), "Evolució anual del preu mitjà del sòl per mida del municipi", "€/m\u00b2", "Any")),
+    ])
+
+
 ###################################################################### SCRIPT PESTAÑAS ##########################################################################
 if selected == "Espanya":
     # Barra de selecció: a dalt, el control segmentat (sense títol: les opcions ja es descriuen soles) i a sota els
@@ -6685,7 +6797,7 @@ if selected == "Espanya":
         if selected_type=="Indicadors econòmics":
             selected_index = barra_indicador(["Índex de Preus al Consum (IPC)", "Consum de ciment","Tipus d'interès", "Mercat hipotecari"], "espanya_indicador_economic", en_fila=True)
         if selected_type=="Sector residencial":
-            selected_index = barra_indicador(["Producció", "Compravendes", "Preus"], "espanya_indicador_residencial", en_fila=True)
+            selected_index = barra_indicador(["Producció", "Compravendes", "Preus", "Sòl"], "espanya_indicador_residencial", en_fila=True)
     if selected_type=="Províncies":
         selected_index = "Províncies"
         with fila_esp:
@@ -6708,6 +6820,7 @@ if selected == "Espanya":
                 "Producció": "iniviv_Nacional",
                 "Compravendes": "trvivnes",
                 "Preus": "prvivlfom_Nacional",
+                "Sòl": "trsolfom_Nacional",
                 "Índex de Preus al Consum (IPC)": "IPC_Nacional_x",
                 "Consum de ciment": "cons_ciment_Espanya",
                 "Tipus d'interès": "Euribor_3m",
@@ -7182,6 +7295,8 @@ if selected == "Espanya":
 if selected == "Espanya":
     if selected_type == "Províncies":
         seccio_provincies_espanya(selected_year_n, selected_prov_nom)
+    elif selected_type == "Sector residencial" and selected_index == "Sòl":
+        seccio_sol_espanya(selected_year_n)
     mostra_font(FONTS_INDICADORS["Espanya"].get(selected_index))
 
 if selected == "Catalunya":
