@@ -9400,20 +9400,118 @@ def seccio_mapa_interactiu():
 if selected=="Mapa interactiu":
     seccio_mapa_interactiu()
 
+# ---- Franja de «generar informe» (només web): mapa del municipi triat, selector i botó, i una mostra de les pàgines ---------
+_MAPA_INFORME_AMPLE = 300
+INFORME_MOSTRA_PAGINES = ("Resources/informes/Mostra-informe_grafic.jpg", "Resources/informes/Mostra-informe_resum.jpg")
+
+
+def _cami_svg(geom, marc, tolerancia, area_minima=2e-5):
+    """Traçat SVG (només els contorns exteriors) d'una geometria, amb la projecció `marc` del mapa petit."""
+    x0, y1, k, escala = marc[:4]
+    geom = geom.simplify(tolerancia)
+    trossos = []
+    for part in getattr(geom, "geoms", [geom]):
+        if part.is_empty or part.area < area_minima:
+            continue
+        punts = (f"{(x - x0) * k * escala:.1f} {(y1 - y) * escala:.1f}" for x, y in part.exterior.coords)
+        trossos.append("M" + "L".join(punts) + "Z")
+    return "".join(trossos)
+
+
+@st.cache_data(show_spinner=False)
+def _mapa_informe_base():
+    """El que és comú a tots els municipis: la projecció, el contorn de Catalunya i els límits municipals."""
+    contorn = shapely.union_all(shapely.buffer(shapefile_mun.geometry.values, 0.0008))
+    k = math.cos(math.radians(41.7))
+    x0, y0, x1, y1 = contorn.bounds
+    escala = _MAPA_INFORME_AMPLE / ((x1 - x0) * k)
+    marc = (x0, y1, k, escala, (y1 - y0) * escala)
+    limits = "".join(_cami_svg(g, marc, 0.006) for g in shapefile_mun.geometry)
+    return marc, _cami_svg(contorn, marc, 0.003), limits
+
+
+@st.cache_data(show_spinner=False)
+def mapa_informe_html(municipi):
+    """Mapa petit de Catalunya amb el municipi triat (i la seva comarca) destacats."""
+    marc, contorn, limits = _mapa_informe_base()
+    fila = maestro_mun.loc[maestro_mun["Municipi"] == municipi].iloc[0]
+    comarca = fila["Comarca"]
+
+    def _unio(codis):
+        geoms = shapefile_mun.loc[shapefile_mun["codiine"].isin(codis), "geometry"].values
+        return shapely.union_all(shapely.buffer(geoms, 0.0008)) if len(geoms) else None
+
+    geo_comarca = _unio(maestro_mun.loc[maestro_mun["Comarca"] == comarca, "Codi"].dropna().astype(int).tolist())
+    geo_mun = _unio([int(fila["Codi"])])
+    destacats = ""
+    if geo_comarca is not None:
+        destacats += f'<path d="{_cami_svg(geo_comarca, marc, 0.002)}" fill="#E3A94C" fill-opacity=".85"/>'
+    if geo_mun is not None:
+        centre = geo_mun.centroid
+        cx, cy = (centre.x - marc[0]) * marc[2] * marc[3], (marc[1] - centre.y) * marc[3]
+        destacats += (f'<path d="{_cami_svg(geo_mun, marc, 0.001, 0)}" fill="#C1571E"/>'
+                      f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="19" fill="none" stroke="#C1571E" stroke-width="3.5"/>')
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-14 -14 {_MAPA_INFORME_AMPLE + 28} {marc[4] + 28:.0f}" '
+           f'width="{_MAPA_INFORME_AMPLE + 28}" height="{marc[4] + 28:.0f}">'
+           f'<path d="{contorn}" fill="#C1571E" fill-opacity=".10"/>'
+           f'<path d="{limits}" fill="none" stroke="#C1571E" stroke-opacity=".28" stroke-width=".6"/>'
+           f'<path d="{contorn}" fill="none" stroke="#C1571E" stroke-width="2" stroke-linejoin="round"/>'
+           f'{destacats}</svg>')
+    uri = "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode()
+    return (f'<div class="if-mapa"><img src="{uri}" alt="Situació de {html.escape(municipi, quote=True)} a Catalunya">'
+            f'<div class="if-lloc"><b>{html.escape(municipi)}</b> · {html.escape(str(comarca))}</div></div>')
+
+
+@st.cache_data(show_spinner=False)
+def pagines_informe_html(municipi):
+    """Ventall de pàgines de l'informe: la portada es dibuixa amb el nom del municipi triat; les de darrere són de mostra."""
+    def _uri(ruta, tipus):
+        with open(ruta, "rb") as f:
+            return f"data:{tipus};base64," + base64.b64encode(f.read()).decode()
+
+    nom = html.escape(municipi.upper())
+    mida_nom = 40 if len(municipi) <= 24 else 32
+    portada = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" '
+        'font-family="Arial, Helvetica, sans-serif" text-anchor="middle">'
+        '<rect width="960" height="540" fill="#FDF9F2"/><rect width="960" height="11" fill="#2F4A38"/>'
+        f'<image href="{_uri(LOGO_APCE_WEB, "image/png")}" x="330" y="62" width="300" height="150"/>'
+        '<text x="480" y="288" font-size="42" font-weight="700" fill="#2F4A38">INFORME DE MERCAT RESIDENCIAL</text>'
+        f'<text x="480" y="348" font-size="{mida_nom}" font-weight="700" fill="#C1571E">{nom}</text>'
+        '<rect x="170" y="386" width="620" height="2" fill="#34231A" fill-opacity=".18"/>'
+        '<text x="480" y="430" font-size="21" fill="#34231A">Elaborat per APCE Catalunya</text>'
+        '<text x="480" y="470" font-size="19" fill="#C1571E">www.apcebcn.cat</text>'
+        '<rect y="529" width="960" height="11" fill="#C1571E"/></svg>')
+    portada = "data:image/svg+xml;base64," + base64.b64encode(portada.encode("utf-8")).decode()
+    darrere = "".join(f'<img class="{classe}" src="{_uri(ruta, "image/jpeg")}" alt="">'
+                      for classe, ruta in zip(("p3", "p2"), INFORME_MOSTRA_PAGINES) if os.path.exists(ruta))
+    return f'<div class="if-pagines">{darrere}<img class="p1" src="{portada}" alt="Portada de l\'informe de {html.escape(municipi, quote=True)}"></div>'
+
+
 if selected == "Informe de Mercat i Sectorial":
-    # El municipi al panell de filtres i, a fora, el botó que genera l'informe. Dos passos clars: "Generar" i, un cop fet, la
-    # targeta "Informe llest" amb el botó de descàrrega, a tot l'ample sota la fila.
-    fila_informe = st.container()
+    # Una franja amb el mapa del municipi, el selector i el botó, i una mostra de les pàgines. Dos passos clars: "Generar" i, un
+    # cop fet, la targeta "Informe llest" amb el botó de descàrrega, a tot l'ample sota la franja.
+    franja = st.container(border=True)
     zona_informe = st.container()
-    with fila_informe:
-        st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
-        with st.container():
-            st.markdown('<div class="sel-fila-anchor filtres-anchor"></div>', unsafe_allow_html=True)
-            ancora_cerca()
-            selected_mun = st.selectbox("Municipi", maestro_mun[maestro_mun["ADD"]=="SI"]["Municipi"].unique(), index= maestro_mun[maestro_mun["ADD"]=="SI"]["Municipi"].tolist().index("Barcelona"), key="informe_mercat_selector_municipi", label_visibility="collapsed")
-    with fila_informe:
-        if st.button("📄 Generar informe PDF"):
-            with zona_informe:
+    with franja:
+        st.markdown('<div class="informe-franja-anchor"></div>', unsafe_allow_html=True)
+        col_mapa, col_text, col_pagines = st.columns((1, 2.3, 1.2), vertical_alignment="center")
+        with col_text:
+            st.markdown('<div class="if-cap"><div class="if-titol">Informe de mercat residencial</div></div>', unsafe_allow_html=True)
+            col_selector, col_boto = st.columns((1.3, 1), vertical_alignment="center")
+            with col_selector:
+                ancora_cerca()
+                selected_mun = st.selectbox("Municipi", maestro_mun[maestro_mun["ADD"]=="SI"]["Municipi"].unique(), index= maestro_mun[maestro_mun["ADD"]=="SI"]["Municipi"].tolist().index("Barcelona"), key="informe_mercat_selector_municipi", label_visibility="collapsed")
+            with col_boto:
+                generar_informe = st.button("📄 Generar informe PDF", use_container_width=True)
+            st.markdown('<div class="if-continguts">Producció · Compravendes · Preus · Lloguer · Superfície · Demografia</div>', unsafe_allow_html=True)
+        with col_mapa:
+            st.markdown(mapa_informe_html(selected_mun), unsafe_allow_html=True)
+        with col_pagines:
+            st.markdown(pagines_informe_html(selected_mun), unsafe_allow_html=True)
+    with zona_informe:
+        if generar_informe:
+            with st.container():
                 with st.spinner(f"Generant l'informe de {selected_mun}… pot trigar uns segons"):
                     min_year=2008
                     #Producció
