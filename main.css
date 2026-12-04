@@ -617,9 +617,54 @@ div[data-testid="stMetric"]  label{
     font-size: 0.78rem !important;
   }
 }
-@media (max-width: 900px) {
+/* Amplades intermèdies: les tres opcions han de cabre en fila sense trepitjar el logo ni l'interruptor clar/fosc.
+   De 1101 a 1279 px la lletra creix a poc a poc; de 761 a 1000 px el pictograma passa a sobre del nom i els costats es fan estrets. */
+@media (min-width: 1101px) and (max-width: 1279px) {
   .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] {
-    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label p {
+    font-size: calc(12.8px + (100vw - 1101px) * 0.0173) !important;
+  }
+}
+@media (min-width: 761px) and (max-width: 1000px) {
+  [data-testid="stHorizontalBlock"]:has(.theme-toggle-anchor):has(.menu-nav-anchor) > [data-testid="column"]:nth-child(1),
+  [data-testid="stHorizontalBlock"]:has(.theme-toggle-anchor):has(.menu-nav-anchor) > [data-testid="column"]:nth-child(3) {
+    flex: 0 0 118px !important;
+    width: 118px !important;
+    min-width: 0 !important;
+  }
+  [data-testid="stHorizontalBlock"]:has(.theme-toggle-anchor):has(.menu-nav-anchor) > [data-testid="column"]:nth-child(2) {
+    flex: 1 1 0 !important;
+    width: auto !important;
+    min-width: 0 !important;
+  }
+  [data-testid="stHorizontalBlock"]:has(.theme-toggle-anchor):has(.menu-nav-anchor) .image-apce {
+    width: 118px;
+  }
+  .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] {
+    width: 100%;
+    flex-wrap: nowrap;
+    align-items: stretch;                  /* pictogrames i línia de l'opció triada, tots a la mateixa alçada */
+    gap: 6px;
+  }
+  .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label {
+    flex: 1 1 0;
+    min-width: 0;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 3px;
+    padding: 6px 2px 5px !important;       /* pictograma a sobre, perquè la capçalera no creixi */
+  }
+  .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label > div:last-child {
+    padding-left: 0 !important;
+  }
+  .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label p {
+    font-size: 0.74rem !important;
+    white-space: normal !important;
+    text-wrap: balance;
+    text-align: center;
+    line-height: 1.2;
   }
 }
 /* Nivell 2: apartats de la secció (Indicadors Territorials i Estudi d'Oferta), a la segona fila de la targeta de capçalera,
@@ -695,6 +740,26 @@ div[data-testid="stMetric"]  label{
 .element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] label:last-child::before {
   display: block;
 }
+/* Entre 761 i 900 px els apartats van més junts perquè continuïn en una sola línia. */
+@media (min-width: 761px) and (max-width: 900px) {
+  .element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label,
+  .element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label {
+    padding: 7px 6px !important;
+  }
+  .element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label > div:last-child,
+  .element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label > div:last-child {
+    padding-left: 0 !important;
+  }
+  .element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label p,
+  .element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label p {
+    font-size: 0.78rem !important;
+  }
+  .element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label:last-child,
+  .element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label:last-child {
+    margin-left: 14px !important;
+    gap: 5px;
+  }
+}
 @media (max-width: 760px) {
   /* Mòbil: tots els apartats a la vista, en graella i sense desplaçament lateral (tres columnes a Indicadors Territorials i
      dues a l'Estudi d'Oferta). Els noms llargs passen a dues línies. */
@@ -742,8 +807,8 @@ div[data-testid="stMetric"]  label{
     font-size: 0.76rem !important;
   }
 }
-/* Mòbil: capçalera compacta. Logo i interruptor clar/fosc en una línia i el menú principal a sota, en tres columnes. */
-@media (max-width: 640px) {
+/* Mòbil i finestres estretes: capçalera compacta. Logo i interruptor clar/fosc en una línia i el menú principal a sota, en tres columnes. */
+@media (max-width: 760px) {
   [data-testid="stHorizontalBlock"]:has(.theme-toggle-anchor):has(.menu-nav-anchor) {
     flex-direction: row !important;
     flex-wrap: wrap !important;
