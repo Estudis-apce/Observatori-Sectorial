@@ -1367,6 +1367,7 @@ html, body, [data-testid="stAppViewContainer"], section.main { scroll-behavior: 
 .ind-xifra { font-size: 1.75rem; font-weight: 700; line-height: 1.2; }
 /* Període de la xifra o de la variació de l'any en curs («gen–set»). */
 .ind-periode { display: inline-block; margin-left: 6px; font-size: 0.72rem; font-weight: 400; letter-spacing: 0; opacity: 0.8; white-space: nowrap; }
+.ind-unitat { font-size: 0.8rem; font-weight: 600; }
 .ind-parts { display: flex; flex-direction: column; justify-content: center; padding: 4px 16px; }
 .ind-part {
   display: grid;
@@ -1935,14 +1936,17 @@ html, body, [data-testid="stAppViewContainer"], section.main { scroll-behavior: 
 /* ==========================================================================
    BARRA DE SELECCIÓ ÚNICA (Indicadors Territorials; àncora .barra-nav-anchor)
    Territori · indicador (panell amb totes les opcions agrupades) · any, i la comparativa al costat. La barra es queda a dalt en baixar
-   per la pàgina, just sota la capçalera fixa de Streamlit.
+   per la pàgina (a l'ordinador, sota la capçalera, que també queda fixa: vegeu «CAPÇALERA FIXA» al final).
    ========================================================================== */
 [data-testid="stVerticalBlockBorderWrapper"]:has(> div > [data-testid="stVerticalBlock"] > .element-container .barra-nav-anchor) {
   position: sticky;
-  top: 3.75rem;
+  top: 0;
   z-index: 1005;
   padding: 6px 0;
   background: var(--app-bg);
+  /* El fons arriba fins als marges de la pàgina: si no, el contingut es veia passar pels costats de la barra. */
+  box-shadow: 0 0 0 100vmax var(--app-bg);
+  clip-path: inset(0 -100vmax);
 }
 /* El botó que obre el panell: mateixa alçada que la resta de la fila i amplada fixa, perquè la barra no balli en canviar d'indicador. */
 [data-testid="stVerticalBlock"]:has(> .element-container .filtres-anchor) > [data-testid="stPopover"] {
@@ -2158,11 +2162,11 @@ html, body, [data-testid="stAppViewContainer"], section.main { scroll-behavior: 
   margin-bottom: -1rem;
 }
 .apartat-inici {
-  scroll-margin-top: 138px;
+  scroll-margin-top: 80px;
 }
 @media (max-width: 640px) {
   .apartat-inici {
-    scroll-margin-top: 215px;
+    scroll-margin-top: 155px;
   }
 }
 
@@ -2262,4 +2266,32 @@ html, body, [data-testid="stAppViewContainer"], section.main { scroll-behavior: 
   .if-pagines .p3 { left: 15%; }
   .if-pagines .p2 { left: 8%; }
   .if-pagines .p1 { left: 0; }
+}
+
+/* ===========================================================================
+   CAPÇALERA FIXA (ordinador): logo, menú principal i apartats es queden a dalt en baixar, i la barra de selecció just a sota.
+   Al mòbil i a les pantalles baixes no es fixa: ocuparia mitja pantalla.
+   ========================================================================== */
+@media (min-width: 901px) and (min-height: 600px) {
+  .block-container {
+    padding-top: 0 !important;
+  }
+  .element-container:has(.header-card-anchor) + div[data-testid="stVerticalBlockBorderWrapper"] {
+    position: sticky;
+    top: 0;
+    z-index: 1010;
+    border-top: 0 !important;
+    border-radius: 0 !important;           /* amb cantonades rodones s'hi veia passar el contingut per sota */
+  }
+  /* Amb apartats (segona fila), la mateixa alçada a totes les amplades: la barra de selecció hi va just a sota. */
+  .element-container:has(.header-card-anchor) + div[data-testid="stVerticalBlockBorderWrapper"]:has(.indicadors-menu-anchor),
+  .element-container:has(.header-card-anchor) + div[data-testid="stVerticalBlockBorderWrapper"]:has(.oferta-menu-anchor) {
+    min-height: 142px;
+  }
+  [data-testid="stVerticalBlockBorderWrapper"]:has(> div > [data-testid="stVerticalBlock"] > .element-container .barra-nav-anchor) {
+    top: 142px;
+  }
+  .apartat-inici {
+    scroll-margin-top: 222px;
+  }
 }

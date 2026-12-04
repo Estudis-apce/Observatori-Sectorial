@@ -480,7 +480,7 @@ setTimeout(function () {{
   const a = w.document.querySelector('.apartat-inici');
   if (!a) return;
   const y = a.getBoundingClientRect().top;
-  if (y < 150 || y > w.innerHeight * 0.5) a.scrollIntoView({{behavior: 'smooth', block: 'start'}});
+  if (y < parseFloat(w.getComputedStyle(a).scrollMarginTop) - 10 || y > w.innerHeight * 0.6) a.scrollIntoView({{behavior: 'smooth', block: 'start'}});
 }}, 600);
 </script>""", height=0)
 
@@ -1036,6 +1036,9 @@ _PARTS_TARGETA = [
 ]
 _NOMS_PART = {"plurifamiliars": "Plurifamiliars", "unifamiliars": "Unifamiliars", "de segona mà": "Segona mà", "nou": "Habitatge nou",
               "nous": "Habitatge nou", "Promotor públic": "Promotor públic", "Promotor privat": "Promotor privat"}
+# Targetes on cada part porta la unitat al costat de la xifra i els seus mesos, encara que coincideixin amb els del total
+# (inici de l'etiqueta del total: unitat). La unitat no va al nom de la part, que es pinta en majúscules («€/M²»).
+_PARTS_AMB_UNITAT = {"Edifici renda normal": "€/m²"}
 
 
 def _numero_es(text):
@@ -1138,6 +1141,7 @@ def html_targetes(recollides, panells=None):
         files = ""
         valor_total = _numero_es(total["xifra"])
         graella = any(barra == "graella" for _, _, barra in parts)   # moltes parts sense barra: en tres columnes
+        unitat = next((u for inici, u in _PARTS_AMB_UNITAT.items() if total["titol"].startswith(inici)), None)
         for nom, part, barra in parts:
             pes_html = ""
             if barra and barra != "graella":
@@ -1147,8 +1151,9 @@ def html_targetes(recollides, panells=None):
                 else:
                     pes = v / valor_total * 100 if v is not None and valor_total else 0
                 pes_html = f'<div class="ind-barra"><i style="width:{min(max(pes, 1.5 if pes > 0 else 0), 100):.1f}%"></i></div>'
-            per_xifra, per_var = _periodes(part, total)
-            files += (f'<div class="ind-part">{_nom(nom, part["ajuda"])}<b>{part["xifra"]}{_periode_targeta(per_xifra)}</b>'
+            per_xifra, per_var = _periodes(part, None if unitat else total)
+            amb_unitat = f' <small class="ind-unitat">{unitat}</small>' if unitat and _numero_es(part["xifra"]) is not None else ""
+            files += (f'<div class="ind-part">{_nom(nom, part["ajuda"])}<b>{part["xifra"]}{amb_unitat}{_periode_targeta(per_xifra)}</b>'
                       f'{_pastilla_targeta(part["delta"], part["color"], per_var)}{pes_html}</div>')
         per_xifra, per_var = _periodes(total)
         return (f'<div class="ind-targeta{"" if files else " ind-sola"}"><div class="ind-total">{_nom(total["titol"], total["ajuda"])}'
