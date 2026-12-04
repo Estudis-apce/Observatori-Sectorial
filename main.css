@@ -606,28 +606,31 @@ div[data-testid="stMetric"]  label{
 .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label p {
   font-size: clamp(0.84rem, 0.74rem + 0.32vw, 1.05rem) !important;
 }
-@media (max-width: 1100px) {
-  .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] {
-    gap: 10px;
-  }
-  .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label {
-    gap: 5px;
-  }
-  .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label p {
-    font-size: 0.78rem !important;
-  }
-}
-/* Amplades intermèdies: les tres opcions han de cabre en fila sense trepitjar el logo ni l'interruptor clar/fosc.
-   De 1101 a 1279 px la lletra creix a poc a poc; de 761 a 1000 px el pictograma passa a sobre del nom i els costats es fan estrets. */
+/* Amplades intermèdies: les tres opcions han de cabre en fila sense trepitjar el logo ni l'interruptor clar/fosc, i la lletra
+   baixa a poc a poc alhora que la dels apartats, sense quedar mai per sota. De 761 a 1100 px el pictograma passa a sobre del nom. */
 @media (min-width: 1101px) and (max-width: 1279px) {
   .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] {
     gap: 12px;
   }
   .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label p {
-    font-size: calc(12.8px + (100vw - 1101px) * 0.0173) !important;
+    font-size: calc(13.8px + (100vw - 1101px) * 0.0118) !important;
+  }
+  [data-testid="stHorizontalBlock"]:has(.theme-toggle-anchor):has(.menu-nav-anchor) > [data-testid="column"]:nth-child(1),
+  [data-testid="stHorizontalBlock"]:has(.theme-toggle-anchor):has(.menu-nav-anchor) > [data-testid="column"]:nth-child(3) {
+    flex: 0 0 140px !important;
+    width: 140px !important;
+    min-width: 0 !important;
+  }
+  [data-testid="stHorizontalBlock"]:has(.theme-toggle-anchor):has(.menu-nav-anchor) > [data-testid="column"]:nth-child(2) {
+    flex: 1 1 0 !important;
+    width: auto !important;
+    min-width: 0 !important;
+  }
+  [data-testid="stHorizontalBlock"]:has(.theme-toggle-anchor):has(.menu-nav-anchor) .image-apce {
+    width: 140px;
   }
 }
-@media (min-width: 761px) and (max-width: 1000px) {
+@media (min-width: 761px) and (max-width: 1100px) {
   [data-testid="stHorizontalBlock"]:has(.theme-toggle-anchor):has(.menu-nav-anchor) > [data-testid="column"]:nth-child(1),
   [data-testid="stHorizontalBlock"]:has(.theme-toggle-anchor):has(.menu-nav-anchor) > [data-testid="column"]:nth-child(3) {
     flex: 0 0 118px !important;
@@ -649,18 +652,18 @@ div[data-testid="stMetric"]  label{
     gap: 6px;
   }
   .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label {
-    flex: 1 1 0;
+    flex: 1 1 auto;                        /* amplada segons el nom, perquè càpiguen en una línia */
     min-width: 0;
     flex-direction: column;
     justify-content: flex-start;
     gap: 3px;
-    padding: 6px 2px 5px !important;       /* pictograma a sobre, perquè la capçalera no creixi */
+    padding: 4px 2px 3px !important;       /* pictograma a sobre, perquè la capçalera no creixi */
   }
   .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label > div:last-child {
     padding-left: 0 !important;
   }
   .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label p {
-    font-size: 0.74rem !important;
+    font-size: clamp(12.5px, calc(13px + (100vw - 901px) * 0.004), 13.8px) !important;
     white-space: normal !important;
     text-wrap: balance;
     text-align: center;
@@ -740,6 +743,12 @@ div[data-testid="stMetric"]  label{
 .element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] label:last-child::before {
   display: block;
 }
+@media (min-width: 761px) and (max-width: 1279px) {
+  .element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label p,
+  .element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label p {
+    font-size: clamp(12.5px, calc(12.5px + (100vw - 901px) * 0.0062), 15px) !important;
+  }
+}
 /* Entre 761 i 900 px els apartats van més junts perquè continuïn en una sola línia. */
 @media (min-width: 761px) and (max-width: 900px) {
   .element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label,
@@ -749,10 +758,6 @@ div[data-testid="stMetric"]  label{
   .element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label > div:last-child,
   .element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label > div:last-child {
     padding-left: 0 !important;
-  }
-  .element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label p,
-  .element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label p {
-    font-size: 0.78rem !important;
   }
   .element-container:has(.indicadors-menu-anchor) + .element-container [role="radiogroup"] > label:last-child,
   .element-container:has(.oferta-menu-anchor) + .element-container [role="radiogroup"] > label:last-child {
@@ -804,7 +809,7 @@ div[data-testid="stMetric"]  label{
     white-space: normal !important;
     text-align: center;
     line-height: 1.15;
-    font-size: 0.76rem !important;
+    font-size: 0.72rem !important;
   }
 }
 /* Mòbil i finestres estretes: capçalera compacta. Logo i interruptor clar/fosc en una línia i el menú principal a sota, en tres columnes. */
@@ -854,7 +859,7 @@ div[data-testid="stMetric"]  label{
   }
   .element-container:has(.header-card-anchor) + div[data-testid="stVerticalBlockBorderWrapper"] .element-container:has(.menu-nav-anchor) + .element-container [role="radiogroup"] > label p {
     white-space: normal !important;
-    font-size: 0.7rem !important;
+    font-size: 0.72rem !important;
     line-height: 1.15 !important;
     text-align: center;
   }
