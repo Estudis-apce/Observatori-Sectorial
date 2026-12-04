@@ -297,6 +297,194 @@ def selector_any(clau, anys, index_any, etiqueta=True):
     return actual
 
 
+# ---- Barra de selecció única d'Indicadors Territorials ----------------------------------------------------------------------
+# Abans, sota el menú de territoris hi havia fins a tres files de botons (àmbit, tipus d'indicador i indicador). Ara tot és en una
+# sola fila que es queda a dalt en baixar per la pàgina: territori (desplegable amb cerca), indicador (un panell amb totes les opcions
+# agrupades) i any. La tria de l'indicador es desa a `_nav_<clau>` com a parella (tipus, indicador) i es recorda en canviar d'apartat.
+_NAV_INDICADORS_VENDA = ("Producció", "Compravendes", "Preus", "Superfície")
+
+
+# Les columnes dels territoris catalans. Els valors ("Venda", "Lloguer", "Altres indicadors"...) són els que llegeix la resta del
+# codi; al panell i al botó es veuen els textos.
+_COL_HABITATGE = ("Mercat de l'habitatge", [(("Venda", i), i, i) for i in _NAV_INDICADORS_VENDA])
+
+
+def _col_lloguer(valor):
+    return ("Mercat de lloguer", [(valor, "Contractes nous i rendes", "Contractes nous i rendes")])
+
+
+def _nav_territori(titol, *opcions):
+    """Els quatre indicadors del mercat de l'habitatge, el lloguer i una tercera columna pròpia del territori. opcions: [(apartat,
+    text)]."""
+    return [_COL_HABITATGE, _col_lloguer(("Lloguer", None)), (titol, [((a, None), text, text) for a, text in opcions])]
+
+
+_NAV_ESPANYA = [
+    ("Sector residencial", [(("Sector residencial", i), i, i) for i in ("Producció", "Compravendes", "Preus", "Sòl")]),
+    ("Indicadors econòmics", [(("Indicadors econòmics", i), i, i)
+                              for i in ("Índex de Preus al Consum (IPC)", "Consum de ciment", "Tipus d'interès", "Mercat hipotecari")]),
+]
+_NAV_CATALUNYA = [
+    _COL_HABITATGE,
+    _col_lloguer(("Lloguer", "Producció")),
+    ("Indicadors econòmics", [(("Indicadors econòmics", i), i, i)
+                              for i in ("Costos de construcció", "Mercat laboral", "Consum de Ciment", "Mercat hipotecari")]),
+]
+_NAV_PROVAMBIT = _nav_territori("Població i demanda", ("Demografia", "Demografia"))
+_NAV_COMARQUES = _nav_territori("Població i demanda", ("Demografia", "Demografia"))
+_NAV_MUNICIPIS = _nav_territori("Població i demanda", ("Altres indicadors", "Perfil socioeconòmic"),
+                                ("Fitxa de demanda potencial", "Fitxa de demanda potencial"))
+_NAV_DISTRICTES = _nav_territori("Població i demanda", ("Demografia i parc d'habitatge", "Demografia i parc d'habitatge"))
+
+# Les províncies i els àmbits no són un apartat del menú: es trien al panell de territori de la barra de Catalunya, sota
+# «Catalunya». Amb un territori triat es pinta la seva fitxa (els blocs "Províncies i àmbits").
+TOT_CATALUNYA = "Catalunya"
+CAT_PROVINCIES = ["Barcelona", "Girona", "Tarragona", "Lleida"]
+CAT_AMBITS = ["Alt Pirineu i Aran", "Camp de Tarragona", "Comarques centrals", "Comarques gironines", "Metropolità", "Penedès",
+              "Ponent", "Terres de l'Ebre"]
+
+
+def territori_triat(clau):
+    """Territori triat al panell `clau` (es recorda a `_mem_<clau>`): decideix si surt tot Catalunya o la fitxa d'un territori."""
+    return st.session_state.get(f"_mem_{clau}", TOT_CATALUNYA)
+
+
+def _canvi_territori_indicadors(abans, ara):
+    """En passar de tot Catalunya a un territori, o a l'inrevés, es manté l'indicador si també hi és; si no, tipus_triat posa el
+    primer."""
+    if (abans == TOT_CATALUNYA) == (ara == TOT_CATALUNYA):
+        return
+    a_territori = ara != TOT_CATALUNYA
+    origen, desti = ("catalunya", "provambit") if a_territori else ("provambit", "catalunya")
+    tipus, indicador = st.session_state.get(f"_nav_{origen}", ("Venda", "Producció"))
+    if tipus == "Lloguer":   # el mateix apartat, desat amb un indicador diferent a cada nivell
+        indicador = None if a_territori else "Producció"
+    st.session_state[f"_nav_{desti}"] = (tipus, indicador)
+
+
+def _canvi_territori_oferta(abans, ara):
+    """Els apartats de Catalunya i els d'un territori són diferents: en canviar de nivell s'obre el primer."""
+    if (abans == TOT_CATALUNYA) != (ara == TOT_CATALUNYA):
+        st.session_state.pop("_nav_oferta_prov" if ara != TOT_CATALUNYA else "_nav_oferta_cat", None)
+
+
+def selector_territori(clau, provincies, ambits, en_canviar):
+    """Botó amb el territori triat que obre el panell: tot Catalunya a dalt i, en dues columnes, les províncies i els àmbits."""
+    triat = territori_triat(clau)
+    if triat not in [*provincies, *ambits]:
+        triat = TOT_CATALUNYA
+
+    def _tria(nom):
+        en_canviar(territori_triat(clau), nom)
+        st.session_state[f"_mem_{clau}"] = nom
+        st.session_state["_nav_tries"] = st.session_state.get("_nav_tries", 0) + 1
+        st.session_state["_nav_tancar"] = "territori"
+        st.session_state["_nav_baixa"] = False
+
+    def _boto(nom):
+        st.button(nom, key=f"terr_{clau}_{nom}", type="primary" if nom == triat else "secondary", on_click=_tria, args=(nom,),
+                  use_container_width=True)
+
+    etiqueta = triat if triat == TOT_CATALUNYA else f"{'Província' if triat in provincies else 'Àmbit'} · {triat}"
+    st.markdown('<div class="terr-anchor"></div>', unsafe_allow_html=True)
+    with st.popover(etiqueta, use_container_width=True):
+        st.markdown('<div class="nav-panell nav-panell-terr"></div>', unsafe_allow_html=True)
+        _boto(TOT_CATALUNYA)
+        grups = (("Províncies", provincies), ("Àmbits territorials", ambits))
+        for columna, (titol, noms) in zip(st.columns((1, 1.25)), grups):
+            with columna:
+                st.markdown(f'<div class="nav-grup">{titol}</div>', unsafe_allow_html=True)
+                for nom in noms:
+                    _boto(nom)
+    return triat
+
+
+def tipus_triat(clau, grups):
+    """(tipus, indicador) triat a la barra de `clau`, abans de pintar-la (els clics ja han actualitzat l'estat)."""
+    valors = [v for _, opcions in grups for v, _, _ in opcions]
+    triat = st.session_state.get(f"_nav_{clau}")
+    if triat not in valors:
+        triat = valors[0]
+    st.session_state[f"_nav_{clau}"] = triat
+    return triat
+
+
+def barra_seleccio():
+    """(fila, panell) de la barra única. Al `panell` hi van els filtres; a la `fila`, el que canvia de mode (comparativa)."""
+    fila = st.container()
+    with fila:
+        st.markdown('<div class="sel-fila-anchor barra-nav-anchor"></div>', unsafe_allow_html=True)
+        panell = st.container()
+    with panell:
+        st.markdown('<div class="sel-fila-anchor filtres-anchor"></div>', unsafe_allow_html=True)
+    return fila, panell
+
+
+def tria_indicador(clau, grups, baixa=False):
+    """Botó amb l'indicador triat que obre el panell amb totes les opcions agrupades. grups: [(títol de la columna,
+    [((tipus, indicador), text al panell, text al botó)])]. Retorna (tipus, indicador)."""
+    triat = tipus_triat(clau, grups)
+    textos = {v: curt for _, opcions in grups for v, _, curt in opcions}
+
+    def _tria(valor):
+        st.session_state[f"_nav_{clau}"] = valor
+        st.session_state["_nav_tries"] = st.session_state.get("_nav_tries", 0) + 1
+        st.session_state["_nav_tancar"] = "indicador"
+        st.session_state["_nav_baixa"] = baixa
+
+    with st.popover(textos[triat], use_container_width=True):
+        classe = "nav-panell nav-panell-sol" if len(grups) == 1 else "nav-panell"   # una sola columna: panell estret
+        st.markdown(f'<div class="{classe}"></div>', unsafe_allow_html=True)
+        for columna, (titol, opcions) in zip(st.columns(len(grups)), grups):
+            with columna:
+                st.markdown(f'<div class="nav-grup">{titol}</div>', unsafe_allow_html=True)
+                for valor, text, _ in opcions:
+                    st.button(text, key=f"nav_{clau}_{valor[0]}_{valor[1]}", type="primary" if valor == triat else "secondary",
+                              on_click=_tria, args=(valor,), use_container_width=True)
+    return triat
+
+
+def tanca_panell_indicador(fila):
+    """Streamlit (1.37) deixa el panell obert després de triar: un petit script el tanca prement el seu mateix botó (el primer de
+    cada popover: el de territori és el primer popover de la barra i el d'indicador, l'últim). Depèn del marcatge de Streamlit; si en una altra versió deixés de
+    funcionar, l'única conseqüència és que el panell es quedaria obert."""
+    quin = st.session_state.pop("_nav_tancar", False)
+    if not quin:
+        return
+    # Va al final de la fila de la barra: així no desplaça els elements de la pàgina que hi ha a sota.
+    with fila:
+        st.markdown('<div class="nav-tanca-anchor"></div>', unsafe_allow_html=True)
+        components.html(f"""<script>/* {st.session_state.get('_nav_tries', 0)} */
+const d = window.parent.document;
+const a = d.querySelector('.barra-nav-anchor');
+const p = a ? a.closest('[data-testid="stVerticalBlockBorderWrapper"]').querySelectorAll('[data-testid="stPopover"]') : [];
+if (p.length && d.querySelector('[data-testid="stPopoverBody"]')) p[{0 if quin == "territori" else "p.length - 1"}].querySelector('button').click();
+</script>""", height=0)
+
+
+def tria_apartat(clau, apartats):
+    """Apartat triat d'una pàgina de l'Estudi d'Oferta: el mateix botó amb panell que els indicadors, en una sola columna."""
+    return tria_indicador(clau, [("Apartats", [((a, None), a, a) for a in apartats])], baixa=True)[0]
+
+
+def baixa_a_apartat():
+    """Després de triar un apartat, deixa a la vista on comença (marca .apartat-inici): a la fitxa d'una província o d'un àmbit els
+    apartats són sota la taula i, sense això, semblaria que no ha canviat res. Es crida al final de la pàgina, amb el contingut ja
+    pintat."""
+    if not st.session_state.pop("_nav_baixa", False):
+        return
+    st.markdown('<div class="nav-tanca-anchor"></div>', unsafe_allow_html=True)
+    components.html(f"""<script>/* {st.session_state.get('_nav_tries', 0)} */
+const w = window.parent;
+setTimeout(function () {{
+  const a = w.document.querySelector('.apartat-inici');
+  if (!a) return;
+  const y = a.getBoundingClientRect().top;
+  if (y < 150 || y > w.innerHeight * 0.5) a.scrollIntoView({{behavior: 'smooth', block: 'start'}});
+}}, 600);
+</script>""", height=0)
+
+
 # ---- Colors dels gràfics: l'únic lloc on es defineixen (web, Estudi d'Oferta i PDF) -----------------------------------------
 # Paleta validada (daltonisme, saturació i contrast) sobre el fons crema i, amb els equivalents de COLORS_MODE_FOSC, sobre el
 # fons fosc. El color segueix el CONCEPTE i no l'ordre de la sèrie (vegeu colors_series): un total sempre és marró fosc, l'obra
@@ -3189,6 +3377,9 @@ markdown = f"""
 # i el menú a la dreta, en lloc del logo gran centrat amb el menú a sota. És el primer
 # que veu qualsevol visitant, per això es tracta com una sola peça visual unificada
 # (vora + fons + ombra), no dos elements solts un al costat de l'altre.
+# Apartats de l'Estudi d'Oferta (segona fila de la capçalera).
+OFERTA_PAGINES = ["Catalunya", "Municipis", "Districtes de Barcelona", "Mapa interactiu"]
+
 st.markdown('<div class="header-card-anchor"></div>', unsafe_allow_html=True)
 with st.container(border=True):
     # Tres zones iguals a banda i banda perquè el menú quedi al centre exacte de la targeta: logo, menú i interruptor clar/fosc.
@@ -3226,20 +3417,25 @@ with st.container(border=True):
             label_visibility="collapsed",
         )
 
-# "Indicadors Territorials" agrupa els 7 nivells geogràfics sota un segon menú, perquè
-# el menú principal no s'omplís d'entrades a mesura que l'app ha anat creixent. Els blocs
-# "if selected == ...:" de cada nivell no es toquen: només canvia com s'omple `selected`.
-if selected_top == "Indicadors Territorials":
-    st.markdown('<div class="indicadors-menu-anchor"></div>', unsafe_allow_html=True)
-    selected = st.radio(
-        "Indicadors territorials",
-        ["Espanya", "Catalunya", "Províncies i àmbits", "Comarques", "Municipis", "Districtes de Barcelona", "Mapa interactiu"],
-        horizontal=True,
-        label_visibility="collapsed",
-        key="indicadors_territorials_menu",
-    )
-else:
+    # Segona fila de la targeta: els apartats de la secció triada. "Indicadors Territorials" agrupa els nivells geogràfics perquè
+    # el menú principal no s'ompli d'entrades; els blocs "if selected == ...:" de cada nivell llegeixen `selected`.
     selected = selected_top
+    if selected_top == "Indicadors Territorials":
+        st.markdown('<div class="indicadors-menu-anchor"></div>', unsafe_allow_html=True)
+        selected = st.radio(
+            "Indicadors territorials",
+            ["Espanya", "Catalunya", "Comarques", "Municipis", "Districtes de Barcelona", "Mapa interactiu"],
+            horizontal=True,
+            label_visibility="collapsed",
+            key="indicadors_territorials_menu",
+        )
+    elif selected_top == "Estudi d'Oferta Obra Nova":
+        st.markdown('<div class="oferta-menu-anchor"></div>', unsafe_allow_html=True)
+        oferta_selected = st.radio("Secció", OFERTA_PAGINES, horizontal=True, label_visibility="collapsed", key="oferta_menu")
+
+# Catalunya amb una província o un àmbit triat al desplegable de territori: es pinta la fitxa d'aquest territori.
+if selected == "Catalunya" and territori_triat("provambit_territori") != TOT_CATALUNYA:
+    selected = "Províncies i àmbits"
 
 #Trimestre lloguer. Única variable que introduce 0s en lugar de NaNs
 max_trim_lloguer = f"{CURRENT_YEAR_LIMIT}-12-31"
@@ -5334,6 +5530,10 @@ def selectbox_amb_memoria(label, opcions, key, per_defecte, cerca=False, **kwarg
     if st.session_state.get(key) not in opcions:   # primer cop, o després d'haver estat amagat
         guardat = st.session_state.get(f"_mem_{key}", per_defecte)
         st.session_state[key] = guardat if guardat in opcions else (per_defecte if per_defecte in opcions else opcions[0])
+    else:
+        # Es torna a escriure: si la llista canvia (p. ex. els municipis d'una altra edició), Streamlit crea un widget nou i,
+        # sense això, tornava a la primera opció.
+        st.session_state[key] = st.session_state[key]
     valor = st.selectbox(label, opcions, key=key, **kwargs)
     st.session_state[f"_mem_{key}"] = valor
     return valor
@@ -6779,31 +6979,18 @@ def seccio_sol_espanya(any_sel):
 
 ###################################################################### SCRIPT PESTAÑAS ##########################################################################
 if selected == "Espanya":
-    # Barra de selecció: a dalt, el control segmentat (sense títol: les opcions ja es descriuen soles) i a sota els
-    # desplegables en una sola fila.
-    # Dues barres centrades com un conjunt: l'àmbit (Nacional o Províncies) i, només a Nacional, el tipus d'indicador
-    # (per província només hi ha dades del sector residencial).
-    fila_n1 = st.container()   # barres de nivell 1 i, a la dreta si hi cap, el panell de filtres
-    with fila_n1:
-        st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
-        _ambit_esp = st.radio("Àmbit", ("Nacional", "Províncies"), horizontal=True, key="espanya_ambit", label_visibility="collapsed")
-        if _ambit_esp == "Nacional":
-            _tipus_esp = st.radio("Tipus d'indicador", ("Sector residencial", "Indicadors econòmics"), horizontal=True, key="espanya_tipus", label_visibility="collapsed")
-    selected_type = "Províncies" if _ambit_esp == "Províncies" else _tipus_esp
-    with fila_n1:
-        fila_esp = st.container()   # el panell: indicador (o província) i any
+    # Barra única: territori (tota Espanya o una província), indicador i any. Per província només hi ha la fitxa completa
+    # (totes les dades són del sector residencial), així que no es tria indicador.
+    barra_esp, fila_esp = barra_seleccio()
     with fila_esp:
-        st.markdown('<div class="sel-fila-anchor filtres-anchor"></div>', unsafe_allow_html=True)
-        if selected_type=="Indicadors econòmics":
-            selected_index = barra_indicador(["Índex de Preus al Consum (IPC)", "Consum de ciment","Tipus d'interès", "Mercat hipotecari"], "espanya_indicador_economic", en_fila=True)
-        if selected_type=="Sector residencial":
-            selected_index = barra_indicador(["Producció", "Compravendes", "Preus", "Sòl"], "espanya_indicador_residencial", en_fila=True)
-    if selected_type=="Províncies":
-        selected_index = "Províncies"
-        with fila_esp:
-            _noms_prov = sorted(shapefile_prov["nom"], key=_norm_nom_prov)
-            ancora_cerca()
-            selected_prov_nom = st.selectbox("Província", _noms_prov, index=_noms_prov.index("Barcelona"), key="espanya_prov_fitxa", label_visibility="collapsed")
+        _noms_prov = sorted(shapefile_prov["nom"], key=_norm_nom_prov)
+        _terr_esp = selectbox_amb_memoria("Territori", ["Espanya"] + _noms_prov, "espanya_territori", "Espanya", cerca=True, label_visibility="collapsed")
+        if _terr_esp == "Espanya":
+            selected_type, selected_index = tria_indicador("espanya", _NAV_ESPANYA)
+        else:
+            selected_type = selected_index = "Províncies"
+            selected_prov_nom = _terr_esp
+            st.markdown('<div class="nav-fix">Fitxa completa de la província</div>', unsafe_allow_html=True)
     # L'any va a la mateixa fila que l'indicador (a Províncies, al costat del desplegable de província).
     with fila_esp:
         if selected_type=="Províncies":
@@ -6828,6 +7015,7 @@ if selected == "Espanya":
             }.get(selected_index, "iniviv_Nacional")
             available_years, index_year = year_selector_options(_ref_col_espanya, df_quarterly=DT_terr, df_monthly=DT_monthly, df_annual=DT_terr_y)
             selected_year_n = selector_any("espanya_any", available_years, available_years.index(index_year), etiqueta=False)
+    tanca_panell_indicador(barra_esp)
 
     if selected_type=="Indicadors econòmics":
         if selected_index=="Índex de Preus al Consum (IPC)":
@@ -7300,20 +7488,11 @@ if selected == "Espanya":
     mostra_font(FONTS_INDICADORS["Espanya"].get(selected_index))
 
 if selected == "Catalunya":
-    fila_n1 = st.container()   # barres de nivell 1 i, a la dreta si hi cap, el panell de filtres
-    with fila_n1:
-        st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
-        selected_indicator = st.radio("Tipus d'indicador", ("Sector residencial","Indicadors econòmics"), horizontal=True, key="catalunya_tipus_indicador", label_visibility="collapsed")
-        if selected_indicator=="Sector residencial":
-            selected_type = st.radio("Mercat de venda o lloguer", ("Venda", "Lloguer"), horizontal=True, label_visibility="collapsed")
-    with fila_n1:
-        fila_cat = st.container()   # el panell: indicador i any
+    barra_cat, fila_cat = barra_seleccio()
     with fila_cat:
-        st.markdown('<div class="sel-fila-anchor filtres-anchor"></div>', unsafe_allow_html=True)
-        if (selected_indicator=="Indicadors econòmics"):
-            selected_index = barra_indicador(["Costos de construcció", "Mercat laboral", "Consum de Ciment", "Mercat hipotecari"], "catalunya_indicador_economic", en_fila=True)
-        if ((selected_indicator=="Sector residencial")):
-            selected_index = barra_indicador(["Producció", "Compravendes", "Preus", "Superfície"], "catalunya_indicador_residencial", en_fila=True)
+        selector_territori("provambit_territori", CAT_PROVINCIES, CAT_AMBITS, _canvi_territori_indicadors)
+        selected_type, selected_index = tria_indicador("catalunya", _NAV_CATALUNYA)
+        selected_indicator = "Indicadors econòmics" if selected_type == "Indicadors econòmics" else "Sector residencial"
     with fila_cat:
         # Cada indicador d'aquesta pestanya té la seva pròpia freqüència de
         # publicació (Hipoteques/Consum de ciment solen tenir dada abans que
@@ -7331,6 +7510,7 @@ if selected == "Catalunya":
         }.get(selected_index, "iniviv_Catalunya")
         available_years, index_year = year_selector_options(_ref_col_catalunya, df_quarterly=DT_terr, df_monthly=DT_monthly, df_annual=DT_terr_y)
         selected_year_n = selector_any("catalunya_any", available_years, available_years.index(index_year), etiqueta=False)
+    tanca_panell_indicador(barra_cat)
 
     if selected_indicator=="Indicadors econòmics":
         if selected_index=="Mercat laboral":
@@ -7692,45 +7872,40 @@ if selected == "Catalunya":
                 else FONTS_INDICADORS["Territori"].get(selected_type))
 
 if selected == "Províncies i àmbits":
-    prov_names = ["Barcelona", "Girona", "Tarragona", "Lleida"]
-    ambit_names = ["Alt Pirineu i Aran","Camp de Tarragona","Comarques centrals","Comarques gironines","Metropolità","Penedès","Ponent","Terres de l'Ebre"]
-    # Barra de selecció: a dalt, l'àrea geogràfica i el tipus de dades (controls segmentats sense títol) i a sota,
-    # en una sola fila, el territori, l'indicador, l'any i la comparativa.
-    fila_n1 = st.container()
-    with fila_n1:
-        st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
-        selected_option = st.radio("Tipus d'àrea geogràfica", ["Províncies", "Àmbits territorials"], horizontal=True, key="provambit_tipus_area", label_visibility="collapsed")
-        selected_type = st.radio("Mercat de venda, lloguer o demografia", ("Venda", "Lloguer", "Demografia"), horizontal=True, key="provambit_tipus_mercat", label_visibility="collapsed")
-    # Mode comparativa: és un mode a part. Amb l'interruptor encès s'amaguen els desplegables de la fitxa individual (territori,
+    prov_names, ambit_names = CAT_PROVINCIES, CAT_AMBITS
+    # La mateixa barra que la de tot Catalunya (territori, indicador i any) i, a fora del panell, la comparativa. L'any és el mateix
+    # als dos nivells.
+    fila_n1, panell = barra_seleccio()
+    selected_type, selected_index = tipus_triat("provambit", _NAV_PROVAMBIT)
+    # Mode comparativa: és un mode a part. Amb l'interruptor encès s'amaguen els filtres de la fitxa individual (territori,
     # indicador i any) i no es pinta la fitxa individual; només queda la comparativa. En apagar-lo tornen, amb el territori triat.
     _pa_comp = selected_type == "Venda" and bool(st.session_state.get("provambit_comparativa_toggle", False))
-    # Tot en una sola fila (territori, indicador, any i comparativa); al mòbil, la fila passa a la línia següent.
-    # Amb un panell curt (Lloguer, Demografia...) va a la mateixa fila que la barra de nivell 1; a Venda, en una fila pròpia.
-    with (fila_n1 if selected_type != "Venda" else st.container()):
-        st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
-        # Els filtres van dins d'un panell suau (.filtres-anchor); la comparativa, que canvia de mode, a fora.
-        with st.container():
-            st.markdown('<div class="sel-fila-anchor filtres-anchor"></div>', unsafe_allow_html=True)
-            _pa_clau, _pa_opcions, _pa_def = (("provambit_selector_prov", prov_names, "Barcelona") if selected_option == "Províncies"
-                                              else ("provambit_selector_ambit", ambit_names, "Metropolità"))
-            if _pa_comp:
-                selected_geo = st.session_state.get(f"_mem_{_pa_clau}", _pa_def)
-            else:
-                selected_geo = selectbox_amb_memoria("Província" if selected_option == "Províncies" else "Àmbit territorial", _pa_opcions, _pa_clau, _pa_def, cerca=True, label_visibility="collapsed")
-            if selected_type=="Venda":
-                selected_index = None if _pa_comp else barra_indicador(["Producció", "Compravendes", "Preus", "Superfície"], "provambit_indicador", en_fila=True)
-            if _pa_comp:
-                pass
-            elif selected_type == "Demografia":
+    _pa_memoria = st.session_state.get("_mem_provambit_territori", "Barcelona")
+    with panell:
+        if _pa_comp:
+            # A la comparativa no es tria cap territori sol, però sí si es comparen províncies o àmbits.
+            if "provambit_tipus_area" not in st.session_state:
+                st.session_state["provambit_tipus_area"] = "Províncies" if _pa_memoria in prov_names else "Àmbits territorials"
+            selected_option = st.radio("Tipus d'àrea geogràfica", ["Províncies", "Àmbits territorials"], horizontal=True, key="provambit_tipus_area", label_visibility="collapsed")
+            _pa_noms = prov_names if selected_option == "Províncies" else ambit_names
+            selected_geo = _pa_memoria if _pa_memoria in _pa_noms else ("Barcelona" if selected_option == "Províncies" else "Metropolità")
+            selected_index = None
+        else:
+            selected_geo = selector_territori("provambit_territori", prov_names, ambit_names, _canvi_territori_indicadors)
+            selected_option = "Províncies" if selected_geo in prov_names else "Àmbits territorials"
+            selected_type, selected_index = tria_indicador("provambit", _NAV_PROVAMBIT)
+            if selected_type == "Demografia":
                 # La població és anual: només anys tancats, de 2016 en endavant (la secció comença el 2015 i el creixement necessita l'any anterior).
                 available_years, index_year = year_selector_options(f"poptott_{selected_geo}", df_annual=DT_terr_y, start_year=2016, nomes_tancats=True)
                 selected_year_n = selector_any("provambit_any_dem", available_years, available_years.index(index_year), etiqueta=False)
             else:
                 available_years, index_year = year_selector_options(f"iniviv_{selected_geo}", df_quarterly=DT_terr, df_annual=DT_terr_y)
-                selected_year_n = selector_any("provambit_any", available_years, available_years.index(index_year), etiqueta=False)
+                selected_year_n = selector_any("catalunya_any", available_years, available_years.index(index_year), etiqueta=False)
+    with fila_n1:
         if selected_type=="Venda":
             st.markdown('<div class="comparativa-toggle-anchor"></div>', unsafe_allow_html=True)
-            provambit_comparativa_on = st.toggle(f"📊 Comparativa entre {'províncies' if selected_option=='Províncies' else 'àmbits territorials'}", key="provambit_comparativa_toggle")
+            provambit_comparativa_on = st.toggle("📊 Comparativa", key="provambit_comparativa_toggle")
+    tanca_panell_indicador(fila_n1)
     if selected_type=="Demografia":
         seccio_demografia_territori(selected_geo, selected_year_n)
     if selected_type=="Venda":
@@ -8157,37 +8332,29 @@ if selected == "Províncies i àmbits":
     mostra_font(FONTS_INDICADORS["Territori"].get(selected_type))
 
 if selected=="Comarques":
-    fila_n1 = st.container()
-    with fila_n1:
-        st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
-        selected_type = st.radio("Mercat de venda, lloguer o demografia", ("Venda", "Lloguer", "Demografia"), horizontal=True, key="comarques_tipus_mercat", label_visibility="collapsed")
-    # Mode comparativa exclusiu (vegeu Províncies i àmbits): sense desplegables ni fitxa individual mentre l'interruptor és encès.
+    fila_n1, panell = barra_seleccio()
+    selected_type, selected_index = tipus_triat("comarques", _NAV_COMARQUES)
+    # Mode comparativa exclusiu (vegeu Províncies i àmbits): sense filtres ni fitxa individual mentre l'interruptor és encès.
     _com_comp = selected_type != "Demografia" and bool(st.session_state.get("comarca_comparativa_toggle", False))
-    # Tot en una sola fila (territori, indicador, any i comparativa); al mòbil, la fila passa a la línia següent.
-    # Amb un panell curt (Lloguer, Demografia...) va a la mateixa fila que la barra de nivell 1; a Venda, en una fila pròpia.
-    with (fila_n1 if selected_type != "Venda" else st.container()):
-        st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
-        # Els filtres van dins d'un panell suau (.filtres-anchor); la comparativa, que canvia de mode, a fora.
-        with st.container():
-            st.markdown('<div class="sel-fila-anchor filtres-anchor"></div>', unsafe_allow_html=True)
-            if _com_comp:
-                selected_com = st.session_state.get("_mem_comarques_selector_comarca", "Barcelonès")
-            else:
-                selected_com = selectbox_amb_memoria("Comarca", sorted(maestro_mun["Comarca"].unique().tolist()), "comarques_selector_comarca", "Barcelonès", cerca=True, label_visibility="collapsed")
-            if selected_type=="Venda":
-                selected_index = None if _com_comp else barra_indicador(["Producció", "Compravendes", "Preus", "Superfície"], "comarques_indicador", en_fila=True)
-            if _com_comp:
-                pass
-            elif selected_type == "Demografia":
+    with panell:
+        if _com_comp:
+            selected_com = st.session_state.get("_mem_comarques_selector_comarca", "Barcelonès")
+            selected_index = None
+        else:
+            selected_com = selectbox_amb_memoria("Comarca", sorted(maestro_mun["Comarca"].unique().tolist()), "comarques_selector_comarca", "Barcelonès", cerca=True, label_visibility="collapsed")
+            selected_type, selected_index = tria_indicador("comarques", _NAV_COMARQUES)
+            if selected_type == "Demografia":
                 available_years, index_year = year_selector_options(f"poptott_{_nom_pob(selected_com)}", df_annual=DT_terr_y, start_year=2016, nomes_tancats=True)
                 selected_year_n = selector_any("comarques_any_dem", available_years, available_years.index(index_year), etiqueta=False)
             else:
                 available_years, index_year = year_selector_options(f"iniviv_{selected_com}", df_quarterly=DT_terr, df_annual=DT_terr_y)
                 selected_year_n = selector_any("comarques_any", available_years, available_years.index(index_year), etiqueta=False)
-        comarca_comparativa_on = False
+    comarca_comparativa_on = False
+    with fila_n1:
         if selected_type != "Demografia":
             st.markdown('<div class="comparativa-toggle-anchor"></div>', unsafe_allow_html=True)
-            comarca_comparativa_on = st.toggle("📊 Comparativa entre comarques", key="comarca_comparativa_toggle")
+            comarca_comparativa_on = st.toggle("📊 Comparativa", key="comarca_comparativa_toggle")
+    tanca_panell_indicador(fila_n1)
 
     if selected_type == "Demografia":
         seccio_demografia_territori(selected_com, selected_year_n)
@@ -8482,34 +8649,25 @@ def _mun_comparativa_afegeix_capitals():
 
 
 if selected=="Municipis":
-    _tipus_indicador = ["Venda", "Lloguer", "Altres indicadors", "Fitxa de demanda potencial"]
-    fila_n1 = st.container()
-    with fila_n1:
-        st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
-        selected_type = st.radio("Tipus d'indicador", _tipus_indicador, key="municipis_tipus_indicador", horizontal=True, label_visibility="collapsed")
-    # Mode comparativa exclusiu (vegeu Províncies i àmbits): sense desplegables ni fitxa individual mentre l'interruptor és encès.
+    fila_n1, panell = barra_seleccio()
+    selected_type, selected_index = tipus_triat("municipis", _NAV_MUNICIPIS)
+    # Mode comparativa exclusiu (vegeu Províncies i àmbits): sense filtres ni fitxa individual mentre l'interruptor és encès.
     _mun_comp = selected_type == "Venda" and bool(st.session_state.get("mun_comparativa_toggle", False))
-    # Tot en una sola fila (territori, indicador, any i comparativa); al mòbil, la fila passa a la línia següent.
-    # Amb un panell curt (Lloguer, Demografia...) va a la mateixa fila que la barra de nivell 1; a Venda, en una fila pròpia.
-    with (fila_n1 if selected_type != "Venda" else st.container()):
-        st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
-        # Els filtres van dins d'un panell suau (.filtres-anchor); la comparativa, que canvia de mode, a fora.
-        with st.container():
-            st.markdown('<div class="sel-fila-anchor filtres-anchor"></div>', unsafe_allow_html=True)
-            if _mun_comp:
-                selected_mun = st.session_state.get("_mem_municipis_selector_municipi", "Barcelona")
-            else:
-                selected_mun = selectbox_amb_memoria("Municipi", maestro_mun[maestro_mun["ADD"]=="SI"]["Municipi"].unique().tolist(), "municipis_selector_municipi", "Barcelona", cerca=True, format_func=nom_natural, label_visibility="collapsed")
-            if selected_type=="Venda":
-                selected_index = None if _mun_comp else barra_indicador(["Producció", "Compravendes", "Preus", "Superfície"], "municipis_indicador", en_fila=True)
-            if _mun_comp:
-                pass
-            elif (selected_type=="Venda") or (selected_type=="Lloguer"):
+    with panell:
+        if _mun_comp:
+            selected_mun = st.session_state.get("_mem_municipis_selector_municipi", "Barcelona")
+            selected_index = None
+        else:
+            selected_mun = selectbox_amb_memoria("Municipi", maestro_mun[maestro_mun["ADD"]=="SI"]["Municipi"].unique().tolist(), "municipis_selector_municipi", "Barcelona", cerca=True, format_func=nom_natural, label_visibility="collapsed")
+            selected_type, selected_index = tria_indicador("municipis", _NAV_MUNICIPIS)
+            if selected_type in ("Venda", "Lloguer"):
                 available_years, index_year = year_selector_options(f"iniviv_{selected_mun}", df_quarterly=DT_mun, df_annual=DT_mun_y)
                 selected_year_n = selector_any("municipis_any", available_years, available_years.index(index_year), etiqueta=False)
+    with fila_n1:
         if selected_type=="Venda":
             st.markdown('<div class="comparativa-toggle-anchor"></div>', unsafe_allow_html=True)
-            mun_comparativa_on = st.toggle("📊 Comparativa entre municipis", key="mun_comparativa_toggle")
+            mun_comparativa_on = st.toggle("📊 Comparativa", key="mun_comparativa_toggle")
+    tanca_panell_indicador(fila_n1)
     if selected_type=="Venda":
         if mun_comparativa_on:
             _mun_add = maestro_mun[maestro_mun["ADD"] == "SI"]
@@ -8919,34 +9077,26 @@ if selected == "Municipis":
         mostra_font(FONTS_INDICADORS["Municipis"].get(selected_type) or FONTS_INDICADORS["Territori"].get(selected_type))
 
 if selected=="Districtes de Barcelona":
-    fila_n1 = st.container()
-    with fila_n1:
-        st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
-        selected_type = st.radio("Tipus d'indicador", ("Venda", "Lloguer", "Demografia i parc d'habitatge"), key="districtes_tipus_indicador", horizontal=True, label_visibility="collapsed")
-    # Mode comparativa exclusiu (vegeu Províncies i àmbits): sense desplegables ni fitxa individual mentre l'interruptor és encès.
+    fila_n1, panell = barra_seleccio()
+    selected_type, selected_index = tipus_triat("districtes", _NAV_DISTRICTES)
+    # Mode comparativa exclusiu (vegeu Províncies i àmbits): sense filtres ni fitxa individual mentre l'interruptor és encès.
     _dis_comp = selected_type == "Venda" and bool(st.session_state.get("dis_comparativa_toggle", False))
     _dis_opcions = maestro_dis["Districte"].unique().tolist()
-    # Tot en una sola fila (territori, indicador, any i comparativa); al mòbil, la fila passa a la línia següent.
-    # Amb un panell curt (Lloguer, Demografia...) va a la mateixa fila que la barra de nivell 1; a Venda, en una fila pròpia.
-    with (fila_n1 if selected_type != "Venda" else st.container()):
-        st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
-        # Els filtres van dins d'un panell suau (.filtres-anchor); la comparativa, que canvia de mode, a fora.
-        with st.container():
-            st.markdown('<div class="sel-fila-anchor filtres-anchor"></div>', unsafe_allow_html=True)
-            if _dis_comp:
-                selected_dis = st.session_state.get("_mem_districtes_selector_districte", _dis_opcions[0])
-            else:
-                selected_dis = selectbox_amb_memoria("Districte", _dis_opcions, "districtes_selector_districte", _dis_opcions[0], cerca=True, label_visibility="collapsed")
-            if selected_type=="Venda":
-                selected_index = None if _dis_comp else barra_indicador(["Producció", "Compravendes", "Preus", "Superfície"], "districtes_indicador", en_fila=True)
-            if _dis_comp:
-                pass
-            elif (selected_type=="Venda") or (selected_type=="Lloguer"):
+    with panell:
+        if _dis_comp:
+            selected_dis = st.session_state.get("_mem_districtes_selector_districte", _dis_opcions[0])
+            selected_index = None
+        else:
+            selected_dis = selectbox_amb_memoria("Districte", _dis_opcions, "districtes_selector_districte", _dis_opcions[0], cerca=True, label_visibility="collapsed")
+            selected_type, selected_index = tria_indicador("districtes", _NAV_DISTRICTES)
+            if selected_type in ("Venda", "Lloguer"):
                 available_years, index_year = year_selector_options(f"iniviv_{selected_dis}", df_quarterly=DT_dis, df_annual=DT_dis_y)
                 selected_year_n = selector_any("districtes_any", available_years, available_years.index(index_year), etiqueta=False)
+    with fila_n1:
         if selected_type=="Venda":
             st.markdown('<div class="comparativa-toggle-anchor"></div>', unsafe_allow_html=True)
-            dis_comparativa_on = st.toggle("📊 Comparativa entre districtes", key="dis_comparativa_toggle")
+            dis_comparativa_on = st.toggle("📊 Comparativa", key="dis_comparativa_toggle")
+    tanca_panell_indicador(fila_n1)
     if selected_type=="Venda":
         if dis_comparativa_on:
             totes_districtes = sorted(maestro_dis["Districte"].unique().tolist())
@@ -9944,7 +10094,6 @@ if selected == "Viabilitat Financera":
 # taula_html_es, _es_num_str, st_plotly_chart, i el switch de tema clar/fosc ja existent
 # (st.session_state["theme"]) -- NO s'afegeix un segon selector de tema.
 
-OFERTA_PAGINES = ["Catalunya", "Províncies i àmbits", "Municipis", "Districtes de Barcelona", "Mapa interactiu"]
 OFERTA_EDICIONS = ["2025", "2026"]
 OFERTA_NOM_FITXER_XLSX = "BBDD_Atlas_trimmed.xlsx"  # fallback si encara no existeix el .json
 
@@ -10857,21 +11006,35 @@ def oferta_targetes_evolucio(df_final, nivell, geo, any_ini, any_fin):
     return f'<div class="oferta-targetes">{"".join(targetes)}</div>'
 
 
-def oferta_apartats(opcions, key):
-    """Apartats d'una zona de l'Estudi d'Oferta com a pestanyes centrades: només es calcula i es pinta el triat. Amb
-    GRAFICS_EN_PESTANYES = False es mostren tots, un sota l'altre."""
+def oferta_edicio_triada(clau):
+    """Edició triada a la barra, llegida abans de pintar-la: les llistes de territoris i d'apartats en depenen."""
+    return st.session_state.get(f"_any_{clau}" if SELECTORS_AMB_BOTONS else clau, "2026")
+
+
+def oferta_apartats_zona(edicio):
+    """Apartats de la pàgina d'un municipi o d'un districte."""
+    apartats = ["Preus i superfícies", "Característiques", "Qualitats i equipaments"]
+    if edicio != "2025":   # amb l'edició 2025 no hi ha comparativa
+        apartats.append("Comparativa 2025–2026")
+    return apartats
+
+
+def oferta_apartats(clau, opcions):
+    """Apartats que s'han de pintar: el triat a la barra (només es calcula aquest). Amb GRAFICS_EN_PESTANYES = False, tots, un sota
+    l'altre, i la barra no en porta el selector."""
     if not GRAFICS_EN_PESTANYES:
         return opcions
-    st.markdown('<div class="sel-centrat-anchor grafics-pestanyes-anchor"></div>', unsafe_allow_html=True)
-    return [pestanyes_apartats(opcions, key)]
+    return [tria_apartat(clau, opcions)]
 
 
-def oferta_detall_zona(df_geo, df_final, nivell, geo, edicio, clau):
+def oferta_marca_apartat():
+    """Marca on comença l'apartat triat (vegeu baixa_a_apartat)."""
+    st.markdown('<div class="apartat-inici"></div>', unsafe_allow_html=True)
+
+
+def oferta_detall_zona(df_geo, df_final, nivell, geo, edicio, triats):
     """Cos de la pàgina d'un municipi o d'un districte, repartit en els mateixos apartats que la de Catalunya."""
-    opcions = ["Preus i superfícies", "Característiques", "Qualitats i equipaments"]
-    if edicio != "2025":   # amb l'edició 2025 no hi ha comparativa
-        opcions.append("Comparativa 2025–2026")
-    triats = oferta_apartats(opcions, clau)
+    oferta_marca_apartat()
 
     def _parella(esquerra, dreta):
         col_esq, col_dre = st.columns((1, 1))
@@ -11235,25 +11398,34 @@ if selected == "Estudi d'Oferta Obra Nova":
             st.caption(f"Nombre de promocions no disponible: {e}")
             return taula_hab
 
-    st.markdown('<div class="oferta-menu-anchor"></div>', unsafe_allow_html=True)
-    oferta_selected = st.radio("Secció", OFERTA_PAGINES, horizontal=True, label_visibility="collapsed", key="oferta_menu")
+    def _tria_edicio(clau):
+        return selector_any(clau, OFERTA_EDICIONS, OFERTA_EDICIONS.index("2026"), etiqueta=False)
 
     if oferta_selected == "Catalunya":
-        # L'edició i les pestanyes dels apartats, a la mateixa línia i centrats com un conjunt (sense títol).
-        with st.container():
-            st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
-            with st.container():
-                st.markdown('<div class="sel-fila-anchor filtres-anchor"></div>', unsafe_allow_html=True)
-                selected_edition = st.radio("Edició", OFERTA_EDICIONS, index=OFERTA_EDICIONS.index("2026"), horizontal=True, key="oferta_any_catalunya", label_visibility="collapsed")
-            _apartats = ["Introducció", "Preus i superfícies", "Característiques", "Qualitats i equipaments"]
-            if selected_edition != "2025":   # amb l'edició 2025 no hi ha comparativa
-                _apartats.append("Comparativa 2025–2026")
-            apartat = pestanyes_apartats(_apartats, "oferta_cat_apartat")
+        # L'edició es llegeix abans de pintar la barra perquè les llistes de territoris i d'apartats en depenen.
+        dades = oferta_dades_any(oferta_dades_2025, oferta_dades_2026, oferta_edicio_triada("oferta_any_catalunya"))
+        prov_names = sorted(dades["PROVINCIA"].dropna().unique().tolist())
+        ambit_names = sorted(dades["TERRITORI"].dropna().unique().tolist())
+        if territori_triat("oferta_territori") in prov_names + ambit_names:
+            oferta_selected = "Províncies i àmbits"
+
+    if oferta_selected == "Catalunya":
+        # Barra única: territori, apartat i edició.
+        barra_of, panell = barra_seleccio()
+        _apartats = ["Introducció", "Preus i superfícies", "Característiques", "Qualitats i equipaments"]
+        if oferta_edicio_triada("oferta_any_catalunya") != "2025":   # amb l'edició 2025 no hi ha comparativa
+            _apartats.append("Comparativa 2025–2026")
+        with panell:
+            selector_territori("oferta_territori", prov_names, ambit_names, _canvi_territori_oferta)
+            apartat = tria_apartat("oferta_cat", _apartats)
+            selected_edition = _tria_edicio("oferta_any_catalunya")
+        tanca_panell_indicador(barra_of)
+        oferta_marca_apartat()
+        oferta_titol_seccio("Catalunya")
 
         dades = oferta_dades_any(oferta_dades_2025, oferta_dades_2026, selected_edition)
 
         if apartat == "Introducció":
-            oferta_titol_seccio("Introducció")
             st.write(oferta_text_resum_cat(dades, selected_edition), unsafe_allow_html=True)
             oferta_mostra_text_informe("introduccio", selected_edition)
 
@@ -11270,17 +11442,14 @@ if selected == "Estudi d'Oferta Obra Nova":
                 oferta_mostra("Nombre d'habitatges en oferta per municipis a Catalunya", oferta_grafic_top_municipis(dades))
 
         if apartat == "Característiques":
-            oferta_titol_seccio("Característiques")
             st.write("Principals tipologies dels habitatges en oferta segons el nombre de dormitoris i banys.")
             oferta_mostra_text_informe("tipologies", selected_edition)
             st_plotly_chart(oferta_grafic_principals_tipologies(dades), use_container_width=True, responsive=True)
 
         if apartat == "Qualitats i equipaments":
-            oferta_titol_seccio("Qualitats i equipaments")
             oferta_mostra("Qualitats i equipaments dels habitatges en oferta", oferta_grafic_qualitats_equipaments(dades))
 
         if apartat == "Preus i superfícies":
-            oferta_titol_seccio("Preus i superfícies")
             r = oferta_resum_basic(dades)
             st.write(f"""
             <p>
@@ -11302,7 +11471,6 @@ if selected == "Estudi d'Oferta Obra Nova":
                 st.markdown(taula_html_es(taula_cat_2025, precision=0), unsafe_allow_html=True)
 
         if apartat == "Comparativa 2025–2026":
-            oferta_titol_seccio("Comparativa 2025–2026")
             st.write("<p>La comparativa es calcula a partir de les dades deduplicades dels dos semestres analitzats (2025 i 2026). La lectura s'ha de fer com una comparació entre semestres equivalents.</p>", unsafe_allow_html=True)
             oferta_mostra_text_informe("territori", selected_edition)
             st.markdown("**Variació anual dels principals indicadors per tipologia d'habitatge**")
@@ -11314,26 +11482,15 @@ if selected == "Estudi d'Oferta Obra Nova":
             st.markdown(oferta_filedownload(taula_cat, "Estudi_oferta_Catalunya_APCE_2025_2026.xlsx"), unsafe_allow_html=True)
 
     if oferta_selected == "Províncies i àmbits":
-        fila_n1 = st.container()
-        with fila_n1:
-            st.markdown('<div class="sel-fila-anchor"></div>', unsafe_allow_html=True)
-            selected_option = st.radio("Àrea geogràfica", ["Províncies", "Àmbits territorials"], horizontal=True, key="oferta_geo_opcio", label_visibility="collapsed")
-            panell = st.container()
-        # L'edició es llegeix de l'estat perquè les llistes del panell en depenen i el seu botó va al final de la fila.
-        dades = oferta_dades_any(oferta_dades_2025, oferta_dades_2026, st.session_state.get("oferta_any_prov", "2026"))
+        # La mateixa barra que la de tot Catalunya (dades, territoris i edició ja llegits a dalt).
+        barra_of, panell = barra_seleccio()
         with panell:
-            st.markdown('<div class="sel-fila-anchor filtres-anchor"></div>', unsafe_allow_html=True)
-            if selected_option == "Províncies":
-                prov_names = sorted(dades["PROVINCIA"].dropna().unique().tolist())
-                ancora_cerca()
-                selected_geo = st.selectbox("Província", prov_names, index=prov_names.index("Barcelona") if "Barcelona" in prov_names else 0, key="oferta_prov_sel", label_visibility="collapsed")
-                columna_geo = "PROVINCIA"
-            else:
-                ambit_names = sorted(dades["TERRITORI"].dropna().unique().tolist())
-                ancora_cerca()
-                selected_geo = st.selectbox("Àmbit territorial", ambit_names, index=ambit_names.index("Metropolità") if "Metropolità" in ambit_names else 0, key="oferta_ambit_sel", label_visibility="collapsed")
-                columna_geo = "TERRITORI"
-            selected_edition = st.radio("Edició", OFERTA_EDICIONS, index=OFERTA_EDICIONS.index("2026"), horizontal=True, key="oferta_any_prov", label_visibility="collapsed")
+            selected_geo = selector_territori("oferta_territori", prov_names, ambit_names, _canvi_territori_oferta)
+            triats = oferta_apartats("oferta_prov", ["Tipologia i qualitats", "Habitacions i lavabos"])
+            selected_edition = _tria_edicio("oferta_any_catalunya")
+        tanca_panell_indicador(barra_of)
+        selected_option = "Províncies" if selected_geo in prov_names else "Àmbits territorials"
+        columna_geo = "PROVINCIA" if selected_option == "Províncies" else "TERRITORI"
 
         if selected_option == "Províncies":
             oferta_titol_seccio(f"Província de {selected_geo}")
@@ -11352,7 +11509,7 @@ if selected == "Estudi d'Oferta Obra Nova":
         st.markdown(oferta_filedownload(taula_geo, f"Estudi_oferta_APCE_{selected_geo}.xlsx"), unsafe_allow_html=True)
 
         df_geo = oferta_filtra_geo(dades, columna_geo, selected_geo)
-        triats = oferta_apartats(["Tipologia i qualitats", "Habitacions i lavabos"], "oferta_prov_apartat")
+        oferta_marca_apartat()
         if "Tipologia i qualitats" in triats:
             fila_1_left, fila_1_right = st.columns((1, 1))
             with fila_1_left:
@@ -11367,29 +11524,35 @@ if selected == "Estudi d'Oferta Obra Nova":
                 oferta_mostra("Habitatges a la venda segons nombre de lavabos", oferta_grafic_lavabos(df_geo))
 
     if oferta_selected == "Municipis":
-        dades = oferta_dades_any(oferta_dades_2025, oferta_dades_2026, st.session_state.get("oferta_any_mun", "2026"))
-        with st.container():
-            st.markdown('<div class="sel-fila-anchor filtres-anchor"></div>', unsafe_allow_html=True)
+        barra_of, panell = barra_seleccio()
+        edicio = oferta_edicio_triada("oferta_any_mun")
+        dades = oferta_dades_any(oferta_dades_2025, oferta_dades_2026, edicio)
+        with panell:
             mun_names = sorted(dades["Municipi"].dropna().unique().tolist())
-            ancora_cerca()
-            selected_mun_oferta = st.selectbox("Municipi", mun_names, index=mun_names.index("Barcelona") if "Barcelona" in mun_names else 0, key="oferta_mun_sel", label_visibility="collapsed")
-            selected_edition = st.radio("Edició", OFERTA_EDICIONS, index=OFERTA_EDICIONS.index("2026"), horizontal=True, key="oferta_any_mun", label_visibility="collapsed")
+            selected_mun_oferta = selectbox_amb_memoria("Municipi", mun_names, "oferta_mun_sel", "Barcelona", cerca=True, label_visibility="collapsed")
+            triats = oferta_apartats("oferta_mun", oferta_apartats_zona(edicio))
+            selected_edition = _tria_edicio("oferta_any_mun")
+        tanca_panell_indicador(barra_of)
 
         oferta_titol_seccio(f"Municipi de {selected_mun_oferta}")
         st.write(oferta_text_resum_mun_dis(dades, selected_mun_oferta, "Municipi", selected_edition), unsafe_allow_html=True)
 
         df_geo = oferta_filtra_geo(dades, "Municipi", selected_mun_oferta)
-        oferta_detall_zona(df_geo, oferta_df_final, "Municipis", selected_mun_oferta, selected_edition, "oferta_mun_apartat")
+        oferta_detall_zona(df_geo, oferta_df_final, "Municipis", selected_mun_oferta, selected_edition, triats)
 
     if oferta_selected == "Districtes de Barcelona":
-        dades = oferta_dades_any(oferta_dades_2025, oferta_dades_2026, st.session_state.get("oferta_any_dis", "2026"))
+        barra_of, panell = barra_seleccio()
+        edicio = oferta_edicio_triada("oferta_any_dis")
+        dades = oferta_dades_any(oferta_dades_2025, oferta_dades_2026, edicio)
         bcn = dades[(dades["Municipi"] == "Barcelona") & dades["Nom DIST"].notna()].copy()
-        with st.container():
-            st.markdown('<div class="sel-fila-anchor filtres-anchor"></div>', unsafe_allow_html=True)
-            dis_names = sorted(bcn["Nom DIST"].dropna().unique().tolist())
-            ancora_cerca()
-            selected_dis = st.selectbox("Districte", dis_names, index=0 if dis_names else None, key="oferta_dis_sel", label_visibility="collapsed")
-            selected_edition = st.radio("Edició", OFERTA_EDICIONS, index=OFERTA_EDICIONS.index("2026"), horizontal=True, key="oferta_any_dis", label_visibility="collapsed")
+        dis_names = sorted(bcn["Nom DIST"].dropna().unique().tolist())
+        with panell:
+            selected_dis, triats = None, []
+            if dis_names:
+                selected_dis = selectbox_amb_memoria("Districte", dis_names, "oferta_dis_sel", dis_names[0], cerca=True, label_visibility="collapsed")
+                triats = oferta_apartats("oferta_dis", oferta_apartats_zona(edicio))
+            selected_edition = _tria_edicio("oferta_any_dis")
+        tanca_panell_indicador(barra_of)
 
         if not dis_names:
             oferta_titol_seccio("Districtes de Barcelona")
@@ -11400,12 +11563,13 @@ if selected == "Estudi d'Oferta Obra Nova":
             st.write(oferta_text_resum_mun_dis(dades[(dades["Municipi"] == "Barcelona")], selected_dis, "Nom DIST", selected_edition), unsafe_allow_html=True)
 
             df_geo = oferta_filtra_geo(dades, "Nom DIST", selected_dis)
-            oferta_detall_zona(df_geo, oferta_df_final, "Districtes de Barcelona", selected_dis, selected_edition, "oferta_dis_apartat")
+            oferta_detall_zona(df_geo, oferta_df_final, "Districtes de Barcelona", selected_dis, selected_edition, triats)
 
     if oferta_selected == "Mapa interactiu":
         oferta_seccio_mapa_interactiu()
 
     mostra_font(FONTS_INDICADORS["Estudi d'Oferta"])
+    baixa_a_apartat()
 
 ############################################################  BOTÓ "TORNAR A DALT" (sempre visible) ################################################
 # Enllaç fix a baix a la dreta que porta a l'àncora #dalt del principi (desplaçament suau).
