@@ -727,7 +727,7 @@ INFORMES_SECTORIALS = [
 # (3x la mida a pantalla) a Resources/informes/.
 INFORMES_CONJUNTURA = [
     {"titol": "Informe estadístic de conjuntura", "img": "Resources/informes/Informe-estadistic-conjuntura.jpg", "pdf_local": True},
-    {"titol": "Nota de conjuntura mensual", "img": "Resources/informes/Nota-conjuntura-mensual_2026-10.jpg", "url": "https://apcebcn.cat/wp-content/uploads/2026/10/Octubre_nota26_CAT.pdf"},
+    {"titol": "Nota de conjuntura mensual", "img": "Resources/informes/Nota-conjuntura-mensual_2026-11.jpg", "url": "https://apcebcn.cat/wp-content/uploads/2026/12/Novembre_nota26_CAT.pdf"},
     {"titol": "Nota de conjuntura no residencial", "img": "Resources/informes/Nota-no-residencial_2026-1S.jpg", "url": "https://apcebcn.cat/wp-content/uploads/2026/10/32-Conjuntura-no-residencial_1r_SEM_2026-CAT.pdf"},
     {"titol": "Nota de conjuntura de lloguer", "img": "Resources/informes/Nota-lloguer_2026T2.jpg", "url": "https://apcebcn.cat/wp-content/uploads/2026/11/30-Nota-de-lloguer-26T2_CAT.pdf"},
 ]
@@ -919,6 +919,14 @@ FONTS_INDICADORS = {
     "Mapa": {"Renda mitjana de lloguer": _FONT_INCASOL},
     "Estudi d'Oferta": _FONT_OFERTA,
 }
+
+
+def font_compravendes(font, clau):
+    """Peu de les pàgines de compravendes: amb una pestanya de registradors oberta (`clau`), la font dels gràfics no és la de les
+    targetes i taules de dalt."""
+    if st.session_state.get(clau) in (None, "Tipologia", "Característiques"):
+        return font
+    return f"{font} (compravendes); Col·legi de Registradors (compra estrangera)"
 
 
 def mostra_font(text):
@@ -5315,6 +5323,304 @@ def _taula_desglossament_html(taula):
     return sty.to_html()
 
 
+def mostra_compravendes_estrangers_registradors(geo, any_sel):
+    """Compravendes registrades amb adquirent estranger (nombre i % sobre el total), del trimestre i dels últims quatre."""
+    territori = {"Espanya": "Nacional", "Catalunya": "Cataluña"}.get(geo, geo)
+    dades = DT_terr.reindex(columns=[f"{p}_{territori}" for p in ("porcvivextregis", "porcvivextregis4t", "trvivtregis", "trvivextregis")])
+    dades = dades.apply(pd.to_numeric, errors="coerce")
+    dades.columns = ["quota", "quota4t", "total", "nombre"]
+    dades.index = pd.Index(DT_terr["Trimestre"].astype(str), name="Trimestre")
+    dades = dades.sort_index()
+    if dades["quota"].notna().sum() == 0:
+        st.caption(f"No hi ha dades registrals per a {geo}.")
+        return
+    # El nombre d'estrangers només es publica per a Espanya; a la resta surt del % sobre les compravendes registrades.
+    dades["nombre"] = dades["nombre"].fillna(dades["quota"] * dades["total"]).round()
+    dades["nombre4t"] = dades["nombre"].rolling(4).sum()
+    dades[["quota", "quota4t"]] *= 100
+    trimestre = dades.loc[f"{any_sel}T1":f"{any_sel}T4", "quota"].last_valid_index()
+
+    if trimestre is None:
+        st.caption(f"No hi ha dades registrals per a {geo} el {any_sel}. A sota, els trimestres publicats.")
+    else:
+        st.caption(f"{trimestre} · Compravendes d’habitatge amb adquirent de nacionalitat estrangera i pes sobre el total, segons el "
+                   "Col·legi de Registradors.")
+        anterior = f"{int(any_sel) - 1}{trimestre[4:]}"
+        panells = []
+        with targetes_agrupades(panells):
+            for periode, col_n, col_q in ((trimestre, "nombre", "quota"), ("últims 4 trimestres", "nombre4t", "quota4t")):
+                nombre, quota = dades.at[trimestre, col_n], dades.at[trimestre, col_q]
+                if pd.isna(nombre) or pd.isna(quota):   # els últims 4 trimestres comencen més tard que la sèrie trimestral
+                    continue
+                nombre_ant, quota_ant = dades[col_n].get(anterior), dades[col_q].get(anterior)
+                total, part = f"Compravendes per estrangers · {periode}", f"Quota · {periode}"
+                panells.append((total, [(part, "% sobre el total")], "percentatge"))
+                st_metric(total, int(nombre),
+                          delta=f"{(nombre / nombre_ant - 1) * 100:+.1f}%" if pd.notna(nombre_ant) and nombre_ant else None)
+                st_metric(part, f"{quota:.2f} %", delta=f"{quota - quota_ant:+.2f} p.p." if pd.notna(quota_ant) else None,
+                          delta_color="off")
+        if geo == "Espanya":
+            mapa_ccaa_estrangers(trimestre)
+
+    historic = dades.loc[dades["quota"].first_valid_index():dades["quota"].last_valid_index()]
+    esq, dre = st.columns(2)
+    for columna, col, nom, titol, eix, sufix, format_y in (
+            (esq, "nombre", "Compravendes per estrangers", "Evolució trimestral de les compravendes per estrangers",
+             "Nombre de compravendes", "", ",.0f"),
+            (dre, "quota", "% sobre el total", "Evolució trimestral del pes sobre el total de compravendes",
+             "% de compravendes", " %", ".2f")):
+        with columna:
+            fig = line_plotly(historic[[col]].rename(columns={col: nom}), [nom], titol, eix)
+            fig.update_layout(showlegend=False)
+            fig.update_traces(hovertemplate="%{x} · %{y:" + format_y + "}" + sufix)
+            fig.update_yaxes(ticksuffix=sufix)
+            st_plotly_chart(fig, use_container_width=True, responsive=True)
+
+
+_ZONES_REGISTRADORS = {
+    "UnionEuropea": "Unió Europea", "RestoEuropa": "Resta d’Europa", "Africa": "Àfrica",
+    "Asia": "Àsia", "AmericaDelSur": "Amèrica del Sud", "AmericaDelNorte": "Amèrica del Nord",
+    "AmericaCentralYCaribe": "Amèrica Central i Carib", "Oceania": "Oceania",
+}
+_PAISOS_REGISTRADORS = {
+    "Alemania": "Alemanya", "Argelia": "Algèria", "Argentina": "Argentina", "Belgica": "Bèlgica",
+    "Bulgaria": "Bulgària", "China": "Xina", "Colombia": "Colòmbia", "Dinamarca": "Dinamarca",
+    "EstadosUnidos": "Estats Units", "Finlandia": "Finlàndia", "Francia": "França",
+    "Hungria": "Hongria", "Irlanda": "Irlanda", "Italia": "Itàlia", "Lituania": "Lituània",
+    "Luxemburgo": "Luxemburg", "Marruecos": "Marroc", "Noruega": "Noruega", "PaisesBajos": "Països Baixos",
+    "Pakistan": "Pakistan", "Polonia": "Polònia", "Portugal": "Portugal", "ReinoUnido": "Regne Unit",
+    "RepublicaCheca": "Txèquia", "Rumania": "Romania", "Rusia": "Rússia", "Suecia": "Suècia",
+    "Suiza": "Suïssa", "Ucrania": "Ucraïna", "Venezuela": "Veneçuela",
+}
+
+
+# Països (ISO-3) de cada zona del Col·legi de Registradors, per pintar el mapa del món (agrupació geogràfica de l'ONU: Mèxic va a
+# Amèrica Central i Turquia a Àsia). Espanya no hi és: és on es compra.
+_ISO_ZONES_REGISTRADORS = {
+    "Unió Europea": "AUT BEL BGR HRV CYP CZE DNK EST FIN FRA DEU GRC HUN IRL ITA LVA LTU LUX MLT NLD POL PRT ROU SVK SVN SWE",
+    "Resta d’Europa": "ALB AND BLR BIH CHE GBR ISL LIE MCO MDA MKD MNE NOR RUS SMR SRB UKR XKX",
+    "Àfrica": "DZA AGO BEN BWA BFA BDI CMR CPV CAF TCD COM COG COD CIV DJI EGY GNQ ERI SWZ ETH GAB GMB GHA GIN GNB KEN LSO LBR LBY "
+              "MDG MWI MLI MRT MUS MAR MOZ NAM NER NGA RWA STP SEN SYC SLE SOM ZAF SSD SDN TZA TGO TUN UGA ZMB ZWE ESH",
+    "Àsia": "AFG ARM AZE BHR BGD BTN BRN KHM CHN GEO IND IDN IRN IRQ ISR JPN JOR KAZ KWT KGZ LAO LBN MYS MDV MNG MMR NPL PRK OMN "
+            "PAK PSE PHL QAT SAU SGP KOR LKA SYR TWN TJK THA TLS TUR TKM ARE UZB VNM YEM",
+    "Amèrica del Nord": "USA CAN GRL",
+    "Amèrica Central i Carib": "MEX BLZ CRI SLV GTM HND NIC PAN CUB DOM HTI JAM TTO BHS BRB PRI ATG DMA GRD KNA LCA VCT",
+    "Amèrica del Sud": "ARG BOL BRA CHL COL ECU GUY PRY PER SUR URY VEN",
+    "Oceania": "AUS NZL PNG FJI SLB VUT NCL WSM TON KIR FSM MHL PLW NRU TUV",
+}
+
+
+def _rampa_mapa():
+    """Cinc tons de terracota, de menys a més (a l'inrevés de claredat amb el tema fosc), i el color de la vora."""
+    if st.session_state.get("theme", "light") == "dark":
+        return ("#4A3326", "#6E4128", "#99552F", "#C9713F", "#FFB27A"), "rgba(255,255,255,0.25)"
+    return ("#F6E1D4", "#ECBFA2", "#DB9369", "#C1571E", "#7A2F0A"), "rgba(255,255,255,0.9)"
+
+
+def _escala_a_trams(colors):
+    """colorscale de Plotly amb un tram pla per color (z = índex del color, zmin = -0,5 i zmax = n - 0,5)."""
+    n = len(colors)
+    return [pas for i, c in enumerate(colors) for pas in ((i / n, c), ((i + 1) / n, c))]
+
+
+def _llista_mapa(noms, colors, quants, percentatges):
+    """La llegenda amb xifres de sota o del costat d'un mapa: color, nom, nombre de compravendes i %."""
+    files = "".join(
+        f'<div style="display:flex;align-items:center;gap:8px;padding:3px 0;border-bottom:1px solid var(--app-border)">'
+        f'<i style="flex:0 0 12px;height:12px;border-radius:3px;background:{c}"></i><span style="flex:1;text-align:left">{nom}</span>'
+        f'<b style="white-space:nowrap">{q}</b><span style="flex:0 0 56px;text-align:right;white-space:nowrap">{p}</span></div>'
+        for nom, c, q, p in zip(noms, colors, quants, percentatges))
+    st.markdown(f'<div style="max-width:430px;margin:0 auto;padding-bottom:1rem;font-size:0.9rem">{files}</div>', unsafe_allow_html=True)
+
+
+# Comunitats autònomes: nom a l'app, nom de la sèrie del Col·legi de Registradors i codis INE de les seves províncies.
+_CCAA_REGISTRADORS = (
+    ("Andalusia", "Andalucía", (4, 11, 14, 18, 21, 23, 29, 41)), ("Aragó", "Aragón", (22, 44, 50)),
+    ("Astúries", "Asturias (Principado de)", (33,)), ("Illes Balears", "Balears (Illes)", (7,)), ("Canàries", "Canarias", (35, 38)),
+    ("Cantàbria", "Cantabria", (39,)), ("Castella i Lleó", "Castilla y León", (5, 9, 24, 34, 37, 40, 42, 47, 49)),
+    ("Castella-la Manxa", "Castilla-La Mancha", (2, 13, 16, 19, 45)), ("Catalunya", "Cataluña", (8, 17, 25, 43)),
+    ("Comunitat Valenciana", "Comunitat Valenciana", (3, 12, 46)), ("Extremadura", "Extremadura", (6, 10)),
+    ("Galícia", "Galicia", (15, 27, 32, 36)), ("Comunitat de Madrid", "Madrid (Comunidad de)", (28,)),
+    ("Regió de Múrcia", "Murcia (Región de)", (30,)), ("Navarra", "Navarra (C. Foral de)", (31,)),
+    ("País Basc", "País Vasco", (1, 20, 48)), ("La Rioja", "Rioja (La)", (26,)),
+)
+
+
+@st.cache_data(show_spinner=False)
+def geojson_ccaa():
+    """Contorns de les comunitats, ajuntant els de les províncies, amb les Canàries acostades a la Península."""
+    from shapely.affinity import translate
+    from shapely.geometry import mapping
+    from shapely.geometry.polygon import orient
+    from shapely.ops import unary_union
+    provincies = dict(zip(shapefile_prov["codi"].astype(int), shapefile_prov.geometry))
+    elements = []
+    for nom, _serie, codis in _CCAA_REGISTRADORS:
+        forma = unary_union([provincies[c] for c in codis]).buffer(0.01).buffer(-0.01)   # sense escletxes entre províncies
+        if nom == "Canàries":
+            forma = translate(forma, xoff=6.5, yoff=6.2)
+        # Plotly (d3) vol les vores exteriors en sentit horari; al revés, pinta tot el món menys la comunitat.
+        coords = [mapping(orient(p, sign=-1.0))["coordinates"] for p in getattr(forma, "geoms", [forma])]
+        elements.append({"type": "Feature", "id": nom, "properties": {},
+                         "geometry": {"type": "MultiPolygon", "coordinates": coords}})
+    return {"type": "FeatureCollection", "features": elements}
+
+
+def mapa_ccaa_estrangers(trimestre):
+    """Mapa per comunitats: quin % de les compravendes del trimestre fan els estrangers i quantes són."""
+    fila = DT_terr.loc[DT_terr["Trimestre"].astype(str) == trimestre]
+    if fila.empty:
+        return
+    fila = fila.iloc[-1]
+    dades = []
+    for nom, serie, _codis in _CCAA_REGISTRADORS:
+        quota = pd.to_numeric(fila.get(f"porcvivextregis_{serie}"), errors="coerce")
+        total = pd.to_numeric(fila.get(f"trvivtregis_{serie}"), errors="coerce")
+        if pd.notna(quota) and pd.notna(total):
+            dades.append((nom, quota * 100, round(quota * total)))
+    if not dades:   # les comunitats es publiquen des del 2022
+        return
+    dades.sort(key=lambda d: -d[1])
+    noms = [d[0] for d in dades]
+    rampa, vora = _rampa_mapa()
+    z = [sum(d[1] >= tall for tall in (5, 10, 20, 30)) for d in dades]
+    quants = [f"{int(d[2]):,}".replace(",", ".") for d in dades]
+    percentatges = [f"{d[1]:.1f} %".replace(".", ",") for d in dades]
+    fig = go.Figure(go.Choropleth(
+        geojson=geojson_ccaa(), locations=noms, z=z, zmin=-0.5, zmax=len(rampa) - 0.5, colorscale=_escala_a_trams(rampa),
+        showscale=False, marker_line_color=vora, marker_line_width=0.8,
+        hovertext=[f"{n}<br>{p} de les compravendes<br>{q} per estrangers" for n, p, q in zip(noms, percentatges, quants)],
+        hovertemplate="%{hovertext}<extra></extra>"),
+        layout=_plotly_layout(f"Compra estrangera per comunitat autònoma · {trimestre}", "", tickformat=None, height=420,
+                              margin=dict(l=0, r=0, t=40, b=0), dragmode=False))
+    fig.update_geos(visible=False, projection_type="mercator", lonaxis_range=[-11.9, 4.5], lataxis_range=[33.6, 44],
+                    bgcolor="rgba(0,0,0,0)")
+    esq, dre = st.columns((3, 2))
+    with esq:
+        st_plotly_chart(fig, use_container_width=True, config={"displayModeBar": False, "scrollZoom": False, "responsive": True})
+    with dre:
+        _llista_mapa(noms, [rampa[i] for i in z], quants, percentatges)
+
+
+def mapa_zones_origen(zones, nombres, trimestre):
+    """Mapa del món amb cada país del color de la seva zona (com més compres, més intens) i, a sota, la xifra de cada zona. Les
+    dades són per zona, no per país."""
+    zones = zones.sort_values(ascending=False)
+    rampa, vora = _rampa_mapa()
+    colors = [rampa[sum(v >= tall for tall in (1, 5, 10, 25))] for v in zones]   # < 1 %, 1-5, 5-10, 10-25 i 25 % o més
+    quants = [f"{int(nombres[z]):,}".replace(",", ".") for z in zones.index]
+    percentatges = [f"{v:.1f} %".replace(".", ",") for v in zones]
+    paisos, z, textos = [], [], []
+    for i, nom in enumerate(zones.index):
+        for iso in _ISO_ZONES_REGISTRADORS[nom].split():
+            paisos.append(iso)
+            z.append(i)
+            textos.append(f"{nom}<br>{quants[i]} compravendes · {percentatges[i]}")
+    n = len(zones)
+    fig = go.Figure(go.Choropleth(locations=paisos, locationmode="ISO-3", z=z, zmin=-0.5, zmax=n - 0.5, colorscale=_escala_a_trams(colors),
+                                  showscale=False, marker_line_color=vora, marker_line_width=0.4, hovertext=textos,
+                                  hovertemplate="%{hovertext}<extra></extra>"),
+                    layout=_plotly_layout(f"Compres per zona d’origen · {trimestre}", "", tickformat=None, height=285,
+                                          margin=dict(l=0, r=0, t=40, b=0), dragmode=False))
+    fig.update_geos(projection_type="natural earth", showframe=False, showcoastlines=False, showland=True,
+                    landcolor="rgba(150,140,132,0.35)", showcountries=True, countrycolor=vora, bgcolor="rgba(0,0,0,0)",
+                    lataxis_range=[-57, 80])
+    st_plotly_chart(fig, use_container_width=True, config={"displayModeBar": False, "scrollZoom": False, "responsive": True})
+    _llista_mapa(zones.index, colors, quants, percentatges)
+
+
+def mostra_nacionalitats_registradors(any_sel, historic=False):
+    etiquetes = {**_PAISOS_REGISTRADORS, **_ZONES_REGISTRADORS}
+    columnes = {f"porcextregis{codi}_Nacional": nom for codi, nom in etiquetes.items()}
+    dades = DT_terr.reindex(columns=list(columnes)).rename(columns=columnes)
+    dades.index = pd.Index(DT_terr["Trimestre"].astype(str), name="Trimestre")
+    dades = dades.apply(pd.to_numeric, errors="coerce").mul(100).sort_index()
+    publicades = dades.dropna(how="all")
+    if publicades.empty:
+        st.info("No hi ha dades per nacionalitat.")
+        return
+
+    st.caption("Origen dels compradors estrangers a Espanya: compravendes d’habitatge i percentatge sobre el total de compres per "
+               "estrangers, segons el Col·legi de Registradors.")
+    estrangers = pd.to_numeric(DT_terr.set_index(DT_terr["Trimestre"].astype(str))["trvivextregis_Nacional"], errors="coerce")
+    nombres = dades.mul(estrangers.reindex(dades.index) / 100, axis=0).round()
+    banderes = {nom: Path("Resources/banderes") / f"{codi}.png" for codi, nom in _PAISOS_REGISTRADORS.items()}
+    periodes = publicades.loc[f"{any_sel}T1":f"{any_sel}T4"].index
+    if historic:
+        mostra_historic_nacionalitats(dades, nombres, periodes, banderes)
+        return
+    if periodes.empty:
+        st.info(f"No hi ha detall per nacionalitat per a l’any {any_sel}.")
+        return
+    trimestre = periodes[-1]
+    paisos = dades.loc[trimestre].reindex(_PAISOS_REGISTRADORS.values()).dropna().sort_values(ascending=False)
+    zones = dades.loc[trimestre].reindex(_ZONES_REGISTRADORS.values())
+    zones_completes = zones.notna().all() and abs(zones.sum() - 100) <= 0.05
+    if zones_completes and not paisos.empty:
+        panell_paisos, panell_zones = st.columns(2)
+    else:
+        panell_paisos = panell_zones = st.container()
+
+    if not paisos.empty:
+        with panell_paisos:
+            fig = go.Figure(go.Bar(x=paisos.tolist(), y=paisos.index.tolist(), orientation="h",
+                                   marker_color=COLOR_TERRACOTA, customdata=nombres.loc[trimestre, paisos.index].tolist(),
+                                   texttemplate="%{customdata:,.0f} · %{x:.2f} %", textposition="outside", cliponaxis=False,
+                                   hovertemplate="%{y} · %{customdata:,.0f} compravendes · %{x:.2f} %<extra></extra>"),
+                            layout=_plotly_layout(f"Compres per nacionalitat · {trimestre}", "", tickformat=None,
+                                                  height=160 + 24 * len(paisos), margin=dict(l=0, r=10, t=40, b=35)))
+            escala = paisos.max() or 1
+            for fila, nom in enumerate(paisos.index):
+                fig.add_layout_image(source="data:image/png;base64," + _img_to_data_uri(banderes[nom]),
+                                     xref="x", yref="y", x=-0.018 * escala, y=fila, xanchor="right", yanchor="middle",
+                                     sizex=0.11 * escala, sizey=0.62, sizing="contain")
+            fig.update_yaxes(autorange="reversed", dtick=1, categoryorder="array", categoryarray=paisos.index.tolist())
+            fig.update_xaxes(range=[-0.15 * escala, 1.6 * escala], ticksuffix=" %")
+            st_plotly_chart(fig, use_container_width=True, responsive=True)
+            pes = f"{paisos.sum():.2f}".replace(".", ",")
+            total_estrangers = f"{int(round(estrangers[trimestre])):,}".replace(",", ".")
+            st.caption(f"Els {len(paisos)} països amb dada publicada representen el {pes} % de les {total_estrangers} compres estrangeres.")
+    if zones_completes:
+        with panell_zones:
+            mapa_zones_origen(zones, nombres.loc[trimestre, zones.index], trimestre)
+
+    if paisos.empty:
+        st.caption(f"No hi ha detall per nacionalitat per al {trimestre}.")
+
+
+def mostra_historic_nacionalitats(dades, nombres, periodes, banderes):
+    historic = dades.loc[:, list(_PAISOS_REGISTRADORS.values())].dropna(axis=1, how="all")
+    if historic.empty:
+        return
+    publicats = historic.dropna(how="all")
+    historic = historic.loc[publicats.index[0]:publicats.index[-1]]
+    disponibles = publicats.index.intersection(periodes)
+    referencia = disponibles[-1] if len(disponibles) else publicats.index[-1]
+    principals = publicats.loc[referencia].dropna().sort_values(ascending=False)
+    seleccio = st.multiselect("Nacionalitats a comparar", sorted(historic.columns), default=principals.head(3).index.tolist(),
+                              key="registradors_paisos_historic")
+    if seleccio:
+        esq, dre = st.columns(2)
+        for columna, taula, titol, eix, sufix, format_y in (
+                (esq, nombres.loc[historic.index], "Compravendes per nacionalitat · Espanya", "Nombre de compravendes", "", ",.0f"),
+                (dre, historic, "Pes sobre les compres estrangeres · Espanya", "% de les compres estrangeres", " %", ".2f")):
+            with columna:
+                fig = line_plotly(taula, seleccio, titol, eix)
+                fig.update_traces(mode="lines+markers", marker_size=4, connectgaps=False,
+                                  hovertemplate="%{x} · %{y:" + format_y + "}" + sufix)
+                fig.update_yaxes(ticksuffix=sufix)
+                fig.update_layout(showlegend=False)
+                st_plotly_chart(fig, use_container_width=True, responsive=True)
+        llegenda = []
+        for traça in fig.data:
+            uri = _img_to_data_uri(banderes[traça.name])
+            llegenda.append(f'<span style="display:inline-flex;align-items:center;gap:5px">'
+                            f'<i style="width:16px;border-top:3px solid {traça.line.color}"></i>'
+                            f'<img src="data:image/png;base64,{uri}" alt="" height="14"> {traça.name}</span>')
+        st.markdown('<div style="display:flex;flex-wrap:wrap;gap:14px;padding-bottom:1.4rem">' + "".join(llegenda) + "</div>", unsafe_allow_html=True)
+        st.caption("Els buits indiquen trimestres sense dada publicada per al país.")
+
+
 def mostra_compravendes_desglossament(geo, nom, any_sel, sufix_fitxer):
     """Bloc "Compravendes segons l'adquirent i la superfície" d'un territori: tres pestanyes
     (total, habitatge nou, segona mà) i, a cadascuna, els tres desglossaments amb targetes,
@@ -7018,7 +7324,8 @@ if selected == "Espanya":
                 "Tipus d'interès": "Euribor_3m",
                 "Mercat hipotecari": "hipon_Nacional",
             }.get(selected_index, "iniviv_Nacional")
-            available_years, index_year = year_selector_options(_ref_col_espanya, df_quarterly=DT_terr, df_monthly=DT_monthly, df_annual=DT_terr_y)
+            available_years, index_year = year_selector_options(_ref_col_espanya, df_quarterly=DT_terr, df_monthly=DT_monthly, df_annual=DT_terr_y,
+                                                                     start_year=2008 if selected_index == "Compravendes" else 2018)
             selected_year_n = selector_any("espanya_any", available_years, available_years.index(index_year), etiqueta=False)
     tanca_panell_indicador(barra_esp)
 
@@ -7414,11 +7721,18 @@ if selected == "Espanya":
                 taula_bloc(lambda: table_trim(table_esp, TAULES_PANTALLA_ANY_INICI).to_html(), table_trim(table_esp, 2008), f"{selected_index}_Espanya.xlsx"),
                 taula_bloc(lambda: table_year(table_esp_y, 2014).to_html(), table_year(table_esp_y, 2008), f"{selected_index}_Espanya_anual.xlsx"),
             ])
-            left_col, right_col = st.columns((1,1))
-            with left_col:
-                st_plotly_chart(line_plotly(table_esp[table_esp.notna()], table_esp.columns.tolist(), "Evolució trimestral de les compravendes d'habitatge per tipologia d'habitatge", "Nombre de compravendes"), use_container_width=True, responsive=True)
-            with right_col:
-                st_plotly_chart(stacked_bar_plotly(table_esp_y[table_esp_y.notna()], table_esp.columns.tolist()[1:3], "Evolució anual de les compravendes d'habitatge per tipologia d'habitatge", "Nombre de compravendes", 2008), use_container_width=True, responsive=True)
+            st.markdown('<div class="sel-centrat-anchor grafics-pestanyes-anchor"></div>', unsafe_allow_html=True)
+            apartat = pestanyes_apartats(["Tipologia", "Estrangers", "Nacionalitats", "Històric"], "compravendes_apartat_espanya")
+            if apartat == "Tipologia":
+                left_col, right_col = st.columns((1,1))
+                with left_col:
+                    st_plotly_chart(line_plotly(table_esp[table_esp.notna()], table_esp.columns.tolist(), "Evolució trimestral de les compravendes d'habitatge per tipologia d'habitatge", "Nombre de compravendes"), use_container_width=True, responsive=True)
+                with right_col:
+                    st_plotly_chart(stacked_bar_plotly(table_esp_y[table_esp_y.notna()], table_esp.columns.tolist()[1:3], "Evolució anual de les compravendes d'habitatge per tipologia d'habitatge", "Nombre de compravendes", 2008), use_container_width=True, responsive=True)
+            elif apartat == "Estrangers":
+                mostra_compravendes_estrangers_registradors("Espanya", selected_year_n)
+            else:
+                mostra_nacionalitats_registradors(selected_year_n, historic=apartat == "Històric")
         if selected_index=="Preus":
                 min_year=2008
                 st.subheader("VALOR TASAT MITJÀ D'HABITATGE LLIURE €/M\u00b2 (MIVAU)")
@@ -7490,7 +7804,10 @@ if selected == "Espanya":
         seccio_provincies_espanya(selected_year_n, selected_prov_nom)
     elif selected_type == "Sector residencial" and selected_index == "Sòl":
         seccio_sol_espanya(selected_year_n)
-    mostra_font(FONTS_INDICADORS["Espanya"].get(selected_index))
+    font_peu = FONTS_INDICADORS["Espanya"].get(selected_index)
+    if selected_index == "Compravendes":
+        font_peu = font_compravendes(font_peu, "compravendes_apartat_espanya")
+    mostra_font(font_peu)
 
 if selected == "Catalunya":
     barra_cat, fila_cat = barra_seleccio()
@@ -7764,12 +8081,18 @@ if selected == "Catalunya":
                     taula_bloc(lambda: table_trim(table_Catalunya, TAULES_PANTALLA_ANY_INICI).to_html(), table_trim(table_Catalunya, 2014), f"{selected_index}_Catalunya.xlsx"),
                     taula_bloc(lambda: table_year(table_Catalunya_y, 2014).to_html(), table_year(table_Catalunya_y, 2014), f"{selected_index}_Catalunya_anual.xlsx"),
                 ])
-                left_col, right_col = st.columns((1,1))
-                with left_col:
-                    st_plotly_chart(line_plotly(table_Catalunya,  table_Catalunya.columns.tolist(), "Evolució trimestral de les compravendes d'habitatge per tipologia", "Nombre de compravendes"), use_container_width=True, responsive=True)
-                with right_col:
-                    st_plotly_chart(stacked_bar_plotly(table_Catalunya_y,  table_Catalunya.columns.tolist()[1:3], "Evolució anual de les compravendes d'habitatge per tipologia", "Nombre de compravendes", 2014), use_container_width=True, responsive=True)
-                mostra_compravendes_desglossament("Catalunya", "Catalunya", selected_year_n, "Catalunya")
+                st.markdown('<div class="sel-centrat-anchor grafics-pestanyes-anchor"></div>', unsafe_allow_html=True)
+                apartat = pestanyes_apartats(["Tipologia", "Estrangers", "Característiques"], "compravendes_apartat_catalunya")
+                if apartat == "Tipologia":
+                    left_col, right_col = st.columns((1,1))
+                    with left_col:
+                        st_plotly_chart(line_plotly(table_Catalunya,  table_Catalunya.columns.tolist(), "Evolució trimestral de les compravendes d'habitatge per tipologia", "Nombre de compravendes"), use_container_width=True, responsive=True)
+                    with right_col:
+                        st_plotly_chart(stacked_bar_plotly(table_Catalunya_y,  table_Catalunya.columns.tolist()[1:3], "Evolució anual de les compravendes d'habitatge per tipologia", "Nombre de compravendes", 2014), use_container_width=True, responsive=True)
+                elif apartat == "Estrangers":
+                    mostra_compravendes_estrangers_registradors("Catalunya", selected_year_n)
+                else:
+                    mostra_compravendes_desglossament("Catalunya", "Catalunya", selected_year_n, "Catalunya")
             if selected_index=="Preus":
                 min_year=2014
                 st.subheader("PREUS PER M\u00b2 CONSTRUÏT")
@@ -7873,8 +8196,11 @@ if selected == "Catalunya":
                 st_plotly_chart(bar_plotly(table_Catalunya_y, ["Rendes mitjanes de lloguer"], "Evolució anual de les rendes mitjanes de lloguer a Catalunya", "€/mes", 2005), use_container_width=True, responsive=True)   
                 st_plotly_chart(bar_plotly(table_Catalunya_y, ["Nombre de contractes de lloguer"], "Evolució anual dels contractes registrats d'habitatges en lloguer a Catalunya", "Nombre de contractes de lloguer", 2005), use_container_width=True, responsive=True)  
 if selected == "Catalunya":
-    mostra_font(FONTS_INDICADORS["Catalunya"].get(selected_index) if selected_indicator == "Indicadors econòmics"
+    font_peu = (FONTS_INDICADORS["Catalunya"].get(selected_index) if selected_indicator == "Indicadors econòmics"
                 else FONTS_INDICADORS["Territori"].get(selected_type))
+    if selected_indicator != "Indicadors econòmics" and selected_index == "Compravendes":
+        font_peu = font_compravendes(font_peu, "compravendes_apartat_catalunya")
+    mostra_font(font_peu)
 
 if selected == "Províncies i àmbits":
     prov_names, ambit_names = CAT_PROVINCIES, CAT_AMBITS
@@ -8189,12 +8515,18 @@ if selected == "Províncies i àmbits":
                     taula_bloc(lambda: table_year(table_province_y, 2014, rounded=False).to_html(), table_year(table_province_y, 2014, rounded=False), f"{selected_index}_{selected_geo}_anual.xlsx"),
                 ])
 
-                left_col, right_col = st.columns((1,1))
-                with left_col:
-                    st_plotly_chart(line_plotly(table_province, table_province.columns.tolist(), "Evolució trimestral de les compravendes d'habitatge per tipologia", "Nombre de compravendes"), use_container_width=True, responsive=True)
-                with right_col:
-                    st_plotly_chart(bar_plotly(table_province_y, table_province.columns.tolist(), "Evolució anual de les compravendes d'habitatge per tipologia", "Nombre de compravendes", 2005), use_container_width=True, responsive=True)     
-                mostra_compravendes_desglossament(selected_geo, selected_geo, selected_year_n, selected_geo)
+                st.markdown('<div class="sel-centrat-anchor grafics-pestanyes-anchor"></div>', unsafe_allow_html=True)
+                apartat = pestanyes_apartats(["Tipologia", "Estrangers", "Característiques"], "compravendes_apartat_provincies")
+                if apartat == "Tipologia":
+                    left_col, right_col = st.columns((1,1))
+                    with left_col:
+                        st_plotly_chart(line_plotly(table_province, table_province.columns.tolist(), "Evolució trimestral de les compravendes d'habitatge per tipologia", "Nombre de compravendes"), use_container_width=True, responsive=True)
+                    with right_col:
+                        st_plotly_chart(bar_plotly(table_province_y, table_province.columns.tolist(), "Evolució anual de les compravendes d'habitatge per tipologia", "Nombre de compravendes", 2005), use_container_width=True, responsive=True)     
+                elif apartat == "Estrangers":
+                    mostra_compravendes_estrangers_registradors(selected_geo, selected_year_n)
+                else:
+                    mostra_compravendes_desglossament(selected_geo, selected_geo, selected_year_n, selected_geo)
             if selected_index=="Preus":
                 min_year=2014
                 st.subheader(f"PREUS PER M\u00b2 CONSTRUÏT D'HABITATGE A {selected_geo.upper()}")
@@ -8334,7 +8666,10 @@ if selected == "Províncies i àmbits":
                 st_plotly_chart(bar_plotly(table_province_y, ["Nombre de contractes de lloguer"], "Evolució anual dels contractes registrats d'habitatges en lloguer", "Nombre de contractes", 2005), use_container_width=True, responsive=True)
 
 if selected == "Províncies i àmbits":
-    mostra_font(FONTS_INDICADORS["Territori"].get(selected_type))
+    font_peu = FONTS_INDICADORS["Territori"].get(selected_type)
+    if selected_type == "Venda" and selected_index == "Compravendes":
+        font_peu = font_compravendes(font_peu, "compravendes_apartat_provincies")
+    mostra_font(font_peu)
 
 if selected=="Comarques":
     fila_n1, panell = barra_seleccio()
