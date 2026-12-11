@@ -3598,6 +3598,13 @@ def import_data(trim_limit, month_limit):
     DT_mun_y_aux3= list_of_df[10].copy()
     DT_dis_y= list_of_df[11].copy()
     DT_monthly= list_of_df[12].copy()
+    # Les taules trimestrals porten la data com a text amb hora ("2026-12-31 00:00:00")
+    # i tota l'app la compara com a text amb dates sense hora ("2026-12-31"). Amb
+    # l'hora, l'últim dia de l'any quedava per sobre del límit i el 4T de l'any en
+    # curs no sortia enlloc, encara que la font ja l'hagués publicat (els costos de
+    # construcció del 4T 2026 es quedaven fora). Es treu l'hora un sol cop aquí.
+    for _df in (DT_terr, DT_mun, DT_mun_aux, DT_mun_aux2, DT_mun_aux3, DT_dis):
+        _df["Fecha"] = _df["Fecha"].astype(str).str[:10]
     DT_monthly["Fecha"] = DT_monthly["Fecha"].astype("datetime64[ns]")
     maestro_mun= list_of_df[13].copy()
     # El mestre assigna la província per comarques i deixa tota la Cerdanya a Lleida, però Puigcerdà i Llívia són de la
