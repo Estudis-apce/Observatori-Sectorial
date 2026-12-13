@@ -3265,21 +3265,36 @@ def generar_pdf_municipi_tot(
             kpis=kpis_pdf,
             sections=sections
         )
-        _mida = len(pdf_bytes) / (1024 * 1024)
-        _mida_txt = f"{_mida:.1f}".replace(".", ",") + " MB" if _mida >= 1 else f"{len(pdf_bytes) / 1024:.0f} KB"
-        st.markdown(
-            f'<div class="informe-llest"><span class="informe-llest-icona">✔</span>'
-            f'<span><b>Informe llest</b> · {selected_mun}<br><small>PDF · {_mida_txt}</small></span></div>',
-            unsafe_allow_html=True,
-        )
-        st.download_button(
-            label="⬇ Descarregar el PDF",
-            data=pdf_bytes,
-            file_name=f"Informe_{selected_mun}_{datetime.now():%Y%m%d}.pdf",
-            mime="application/pdf",
-        )
+        st.session_state["_informe_pdf_llest"] = {
+            "mun": selected_mun, "pdf": pdf_bytes, "nom": f"Informe_{selected_mun}_{datetime.now():%Y%m%d}.pdf"}
+        mostra_informe_pdf_llest(selected_mun)
     except Exception as e:
         st.warning(f"No s'ha pogut generar el PDF per a {selected_mun}: {e}")
+
+
+def mostra_informe_pdf_llest(selected_mun):
+    """Targeta «Informe llest» i botó de descàrrega de l'últim informe generat en aquesta sessió.
+    L'informe es desa a la sessió (només l'últim) perquè no desaparegui en la primera execució
+    següent: canviar el tema, o fins i tot prémer el mateix botó de descàrrega, el feia perdre i
+    calia tornar-lo a generar (13 s). Només es mostra si és del municipi triat. Retorna si n'hi havia."""
+    llest = st.session_state.get("_informe_pdf_llest")
+    if not llest or llest["mun"] != selected_mun:
+        return False
+    pdf_bytes = llest["pdf"]
+    _mida = len(pdf_bytes) / (1024 * 1024)
+    _mida_txt = f"{_mida:.1f}".replace(".", ",") + " MB" if _mida >= 1 else f"{len(pdf_bytes) / 1024:.0f} KB"
+    st.markdown(
+        f'<div class="informe-llest"><span class="informe-llest-icona">✔</span>'
+        f'<span><b>Informe llest</b> · {selected_mun}<br><small>PDF · {_mida_txt}</small></span></div>',
+        unsafe_allow_html=True,
+    )
+    st.download_button(
+        label="⬇ Descarregar el PDF",
+        data=pdf_bytes,
+        file_name=llest["nom"],
+        mime="application/pdf",
+    )
+    return True
 
 
 #Funciones parte de indicadores idescat
@@ -4708,11 +4723,17 @@ def mostra_fitxa_demanda(html):
     porten script; l'ajust l'afegeix aquest embolcall). Si el navegador no deixa accedir a
     l'iframe, queda l'alçada fixa amb desplaçament."""
     html = adapta_fitxa_demanda(html, dark=st.session_state.get("theme") == "dark")
+    # Es mesura el cos de la fitxa i no el document: el scrollHeight del document no baixa mai de
+    # l'alçada del marc, així que, un cop el marc era més alt que la fitxa, cada ajust (+2 px)
+    # tornava a disparar el resize i el marc creixia sense parar (de 8.247 a 8.493 px en dos
+    # segons al mòbil). L'alçada del cos només depèn del contingut i de l'amplada.
     ajust = (
-        "<script>(function(){try{var f=window.frameElement;if(!f)return;"
-        "function h(){f.style.height=(document.documentElement.scrollHeight+2)+'px';}"
+        "<script>(function(){try{var f=window.frameElement;if(!f)return;var b=document.body;"
+        "function h(){var s=getComputedStyle(b);var a=Math.ceil(b.getBoundingClientRect().height"
+        "+parseFloat(s.marginTop||0)+parseFloat(s.marginBottom||0))+2;"
+        "if(Math.abs(f.getBoundingClientRect().height-a)>1)f.style.height=a+'px';}"
         "h();window.addEventListener('load',h);window.addEventListener('resize',h);"
-        "new ResizeObserver(h).observe(document.body);}catch(e){}})();</script>"
+        "new ResizeObserver(h).observe(b);}catch(e){}})();</script>"
     )
     components.html(html + ajust, height=2200, scrolling=True)
 
@@ -8671,7 +8692,9 @@ if selected=="Comarques":
     fila_n1, panell = barra_seleccio()
     selected_type, selected_index = tipus_triat("comarques", _NAV_COMARQUES)
     # Mode comparativa exclusiu (vegeu Províncies i àmbits): sense filtres ni fitxa individual mentre l'interruptor és encès.
-    _com_comp = selected_type != "Demografia" and bool(st.session_state.get("comarca_comparativa_toggle", False))
+    # Només a Venda, com a Municipis i Districtes: la comparativa no té cap apartat de lloguer, i des de Lloguer obria
+    # Producció amb la font del lloguer (INCASÒL) al peu.
+    _com_comp = selected_type == "Venda" and bool(st.session_state.get("comarca_comparativa_toggle", False))
     with panell:
         if _com_comp:
             selected_com = st.session_state.get("_mem_comarques_selector_comarca", "Barcelonès")
@@ -8687,7 +8710,7 @@ if selected=="Comarques":
                 selected_year_n = selector_any("comarques_any", available_years, available_years.index(index_year), etiqueta=False)
     comarca_comparativa_on = False
     with fila_n1:
-        if selected_type != "Demografia":
+        if selected_type == "Venda":
             st.markdown('<div class="comparativa-toggle-anchor"></div>', unsafe_allow_html=True)
             comarca_comparativa_on = st.toggle("📊 Comparativa", key="comarca_comparativa_toggle")
     tanca_panell_indicador(fila_n1)
@@ -10154,6 +10177,8 @@ if selected == "Informe de Mercat i Sectorial":
                         tables_municipis_propers=tables_municipis_propers,
                         tabla_estudi_oferta_propers=tabla_estudi_oferta_propers,
                     )
+        else:
+            mostra_informe_pdf_llest(selected_mun)
 
     st.markdown("")
     st.subheader("INFORMES DE CONJUNTURA DEL SECTOR")
@@ -11963,16 +11988,26 @@ if selected == "Estudi d'Oferta Obra Nova":
         dades = oferta_dades_any(oferta_dades_2025, oferta_dades_2026, edicio)
         with panell:
             mun_names = sorted(dades["Municipi"].dropna().unique().tolist())
+            # Un municipi que té oferta en una edició i no en l'altra (Alcanar el 2026 i no el 2025,
+            # Amposta a l'inrevés) es queda triat en canviar d'any: abans el selector passava sol a
+            # Barcelona i es podia prendre el preu d'un altre municipi pel del que s'havia triat.
+            _mun_triat = st.session_state.get("_mem_oferta_mun_sel")
+            if (_mun_triat and _mun_triat not in mun_names
+                    and _mun_triat in set(oferta_dades_2025["Municipi"].dropna()) | set(oferta_dades_2026["Municipi"].dropna())):
+                mun_names = sorted(mun_names + [_mun_triat])
             selected_mun_oferta = selectbox_amb_memoria("Municipi", mun_names, "oferta_mun_sel", "Barcelona", cerca=True, label_visibility="collapsed")
             triats = oferta_apartats("oferta_mun", oferta_apartats_zona(edicio))
             selected_edition = _tria_edicio("oferta_any_mun")
         tanca_panell_indicador(barra_of)
 
         oferta_titol_seccio(f"Municipi de {selected_mun_oferta}")
-        st.write(oferta_text_resum_mun_dis(dades, selected_mun_oferta, "Municipi", selected_edition), unsafe_allow_html=True)
+        if selected_mun_oferta not in set(dades["Municipi"].dropna()):
+            st.info(f"No hi ha oferta d'obra nova a {selected_mun_oferta} a l'edició {selected_edition}.")
+        else:
+            st.write(oferta_text_resum_mun_dis(dades, selected_mun_oferta, "Municipi", selected_edition), unsafe_allow_html=True)
 
-        df_geo = oferta_filtra_geo(dades, "Municipi", selected_mun_oferta)
-        oferta_detall_zona(df_geo, oferta_df_final, "Municipis", selected_mun_oferta, selected_edition, triats)
+            df_geo = oferta_filtra_geo(dades, "Municipi", selected_mun_oferta)
+            oferta_detall_zona(df_geo, oferta_df_final, "Municipis", selected_mun_oferta, selected_edition, triats)
 
     if oferta_selected == "Districtes de Barcelona":
         barra_of, panell = barra_seleccio()
