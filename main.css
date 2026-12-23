@@ -2365,3 +2365,10 @@ html, body, [data-testid="stAppViewContainer"], section.main { scroll-behavior: 
     scroll-margin-top: 222px;
   }
 }
+
+
+/* Estudi d'Oferta: llegenda única d'un bloc de gràfics (en lloc d'una llegenda a cada gràfic). */
+.oferta-llegenda { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 22px; margin: 0 0 4px; font-size: 0.85rem; color: var(--app-text); }
+.oferta-llegenda-peca { display: inline-flex; align-items: center; gap: 7px; }
+.oferta-llegenda-peca i.barra { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+.oferta-llegenda-peca i.linia { display: inline-block; width: 20px; height: 3px; border-radius: 2px; }
