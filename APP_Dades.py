@@ -3725,7 +3725,8 @@ _TIPOLOGIES_DUBTOSES_TERR = {"finviv": ["2014T2", "2014T3"]}
 
 def _buida_tipologies_dubtoses(df, trimestres, geo=None):
     for prefix, quins in trimestres.items():
-        patro = re.compile(rf"{prefix}_(uni|pluri|block|detach|iso)_{re.escape(geo) if geo else r'(?!\d+m2_).+'}$")
+        sufix = re.escape(geo) if geo else r"(?!\d+m2_).+"
+        patro = re.compile(rf"{prefix}_(uni|pluri|block|detach|iso)_{sufix}$")
         cols = [c for c in df.columns if patro.match(c)]
         df[cols] = df[cols].mask(df["Trimestre"].isin(quins))
     return df
