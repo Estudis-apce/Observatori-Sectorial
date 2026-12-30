@@ -770,6 +770,7 @@ ATLAS_BASES = {
 DATA_FILE_ATLAS_OFERTA, DATA_FILE_ATLAS_PROMOCIONS = ATLAS_BASES[OFERTA_PUBLICADA]
 OFERTA_ES_1S = OFERTA_PUBLICADA.endswith("_H1")
 ATLAS_PERIODES = [f"{int(OFERTA_PUBLICADA[:4]) - 1}{OFERTA_PUBLICADA[4:]}", OFERTA_PUBLICADA]   # un sol semestre per any
+ATLAS_ANY = int(OFERTA_PUBLICADA[:4])   # any de l'oferta (i l'anterior, per comparar): no depèn de CURRENT_YEAR_LIMIT
 
 # Informes sectorials APCE (PDF complet allotjat a apcebcn.cat): la imatge de portada
 # (ja present a la carpeta del projecte) enllaça amb el PDF corresponent.
@@ -2042,7 +2043,7 @@ def build_location_pdf_ordered(
             closing_block.append(Spacer(1, 9.0*cm))
         # Període de referència de l'Estudi d'Oferta (Atlas) mostrat a la darrera pàgina.
         closing_block.append(Spacer(1, 0.3*cm))
-        closing_block.append(Paragraph(f"H1_{CURRENT_YEAR_LIMIT}", styles["SmallCorner"]))
+        closing_block.append(Paragraph(f"{OFERTA_PUBLICADA[-2:]}_{ATLAS_ANY}", styles["SmallCorner"]))
         story.append(KeepTogether(closing_block))
 
 
@@ -2290,7 +2291,7 @@ def _amb_oferta_atlas(taula):
     anterior, actual = (atlas[atlas["period_id"] == p].groupby("codi_ine") for p in ATLAS_PERIODES[-2:])
     unitats = actual.size().reindex(taula.index)
     preu_milers = pd.to_numeric(actual["price"].mean(), errors="coerce").reindex(taula.index) / 1000
-    quota_per_preu = (taula["quota_hipoteca_transaccio_mensual"] / taula["preu_transaccio_milers"]).mean()
+    quota_per_preu = (taula["quota_hipoteca_transaccio_mensual"] / taula["preu_transaccio_milers"]).replace([np.inf, -np.inf], np.nan).mean()
     taula["habitatges_en_oferta_abs"] = unitats
     taula["habitatges_en_oferta_pob_1000"] = unitats / taula["poblacio"] * 1000
     taula["habitatges_en_oferta_variacio_pct"] = (unitats / anterior.size().reindex(taula.index) - 1) * 100
@@ -2790,17 +2791,22 @@ def generar_pdf_municipi_tot(
             ))
 
         if selected_comarca and table_comarca_prod_y is not None:
+            # «de la Selva», «d'Osona», «de l'Anoia»...: no sempre «del».
+            _de_comarca = ("d'" if selected_comarca == "Osona" else
+                           "de l'" if selected_comarca in ("Alt Camp", "Alt Empordà", "Alt Penedès", "Alt Urgell", "Alta Ribagorça", "Anoia", "Urgell") else
+                           "de la " if selected_comarca in ("Cerdanya", "Conca de Barberà", "Garrotxa", "Noguera", "Ribera d'Ebre", "Segarra", "Selva", "Terra Alta", "Val d'Aran") else
+                           "de les " if selected_comarca == "Garrigues" else "del ") + selected_comarca
             df_comp_comarca = _build_comp_df(
-                f"Comarca del {selected_comarca}",
+                f"Comarca {_de_comarca}",
                 (table_comarca_prod_y, table_comarca_tr_y, table_comarca_pr_y, table_comarca_llog_y), table_comarca_q
             )
             items_comp_prov.append(("pagebreak", None))
             items_comp_prov.append((
                 "table",
                 (
-                    f"Comparativa de {selected_mun} amb la comarca del {selected_comarca}"
+                    f"Comparativa de {selected_mun} amb la comarca {_de_comarca}"
                     f'<br/><font size="9" color="#777777">Mitjana/suma del conjunt de tots els municipis '
-                    f"de la comarca del {selected_comarca}, incloent-hi {selected_mun}. A «Comparativa»: pes del "
+                    f"de la comarca {_de_comarca}, incloent-hi {selected_mun}. A «Comparativa»: pes del "
                     f"municipi sobre el conjunt comarcal (%) a producció/compravendes, o diferència en € "
                     f"a preus/lloguer.{_nota_any_curs}</font>",
                     df_comp_comarca
@@ -3273,15 +3279,15 @@ def generar_pdf_municipi_tot(
             tabla_oferta_totals = tabla_estudi_oferta[0].set_index("Variable")
             oferta_tables = [
                 (
-                    f"Habitatges totals a l'estudi d'oferta de nova construcció APCE {LAST_CLOSED_YEAR}-{CURRENT_YEAR_LIMIT} — {selected_mun}",
+                    f"Habitatges totals a l'estudi d'oferta de nova construcció APCE {ATLAS_ANY - 1}-{ATLAS_ANY} — {selected_mun}",
                     tabla_oferta_totals
                 ),
                 (
-                    f"Habitatges unifamiliars a l'estudi d'oferta de nova construcció APCE {LAST_CLOSED_YEAR}-{CURRENT_YEAR_LIMIT} — {selected_mun}",
+                    f"Habitatges unifamiliars a l'estudi d'oferta de nova construcció APCE {ATLAS_ANY - 1}-{ATLAS_ANY} — {selected_mun}",
                     tabla_estudi_oferta[1].set_index("Variable")
                 ),
                 (
-                    f"Habitatges plurifamiliars a l'estudi d'oferta de nova construcció APCE {LAST_CLOSED_YEAR}-{CURRENT_YEAR_LIMIT} — {selected_mun}",
+                    f"Habitatges plurifamiliars a l'estudi d'oferta de nova construcció APCE {ATLAS_ANY - 1}-{ATLAS_ANY} — {selected_mun}",
                     tabla_estudi_oferta[2].set_index("Variable")
                 ),
             ]
@@ -3299,15 +3305,15 @@ def generar_pdf_municipi_tot(
             if tabla_estudi_oferta_propers is not None and len(tabla_estudi_oferta_propers) >= 3:
                 oferta_propers_tables = [
                     (
-                        f"Habitatges totals a l'estudi d'oferta de nova construcció APCE {CURRENT_YEAR_LIMIT} — municipis propers a {selected_mun}",
+                        f"Habitatges totals a l'estudi d'oferta de nova construcció APCE {ATLAS_ANY} — municipis propers a {selected_mun}",
                         tabla_estudi_oferta_propers[0]
                     ),
                     (
-                        f"Habitatges unifamiliars a l'estudi d'oferta de nova construcció APCE {CURRENT_YEAR_LIMIT} — municipis propers a {selected_mun}",
+                        f"Habitatges unifamiliars a l'estudi d'oferta de nova construcció APCE {ATLAS_ANY} — municipis propers a {selected_mun}",
                         tabla_estudi_oferta_propers[1]
                     ),
                     (
-                        f"Habitatges plurifamiliars a l'estudi d'oferta de nova construcció APCE {CURRENT_YEAR_LIMIT} — municipis propers a {selected_mun}",
+                        f"Habitatges plurifamiliars a l'estudi d'oferta de nova construcció APCE {ATLAS_ANY} — municipis propers a {selected_mun}",
                         tabla_estudi_oferta_propers[2]
                     ),
                 ]
@@ -4074,6 +4080,8 @@ def tidy_Catalunya_m(data_ori, columns_sel, fecha_ini, fecha_fin, columns_output
     # les columnes demanades hi falten (columns_output[0] és "Data", una còpia
     # de Fecha que mai és NaN i no ha de comptar).
     output_data = output_data.dropna(how="all", subset=columns_output[1:])
+    if output_data.empty:
+        return output_data.drop(["Data", "Month"], axis=1)
     output_data = output_data[(output_data["Month"]<=output_data['Month'].iloc[-1])]
     return(output_data.drop(["Data", "Month"], axis=1))
 
@@ -4522,6 +4530,8 @@ def indicator_year(df, df_aux, year, variable, tipus, frequency=None, df_aux_alt
         return(round(tidy_present_monthly(df_aux, variable_str, year),decimals))
     if (usar_calcul_en_viu and (frequency=="month_aux") and (tipus=="var")):
         return(round(tidy_present_monthly_aux(df_aux, variable_list, year),decimals))
+    if tipus == "diff" and usar_calcul_en_viu and df_aux.index.name == "Trimestre":
+        return np.nan   # els punts bàsics no es poden treure de la taula trimestral
     if (usar_calcul_en_viu and ((tipus=="var") or (tipus=="diff")) and (df_aux.index.name == "Trimestre")):
         # tidy_present espera una taula trimestral (índex "Trimestre"). Si
         # frequency no s'ha indicat però df_aux és en realitat mensual
@@ -7555,7 +7565,9 @@ if selected == "Espanya":
             table_espanya_y = table_espanya_y.drop(["IPC subjacent", "IGC"], axis=1)
 
             with targetes_agrupades(PANELLS["ipc"]):
-                if selected_year_n==max_year:
+                # També l'any triat que encara no té dada anual (p. ex. el 2026 amb l'any límit ja al 2027).
+                _ipc_mensual = selected_year_n==max_year or str(selected_year_n) not in table_espanya_y.index
+                if _ipc_mensual:
                     # Quatre targetes en lloc de tres: l'IRAV només s'ensenya en aquesta
                     # branca, que llegeix l'últim valor mensual. A la branca dels anys
                     # anteriors les targetes surten de la taula anual, que no en té.
@@ -7563,12 +7575,14 @@ if selected == "Espanya":
                     # l'IPC fins al juliol. Agafar l'última FILA a cebes feia que la
                     # targeta de l'IGC sortís com a "nan%". Es pren l'últim valor
                     # PUBLICAT de cada sèrie, que és el que espera qui ho llegeix.
+                    _ipc_any = table_espanya_m[pd.to_datetime(table_espanya_m["Data"]).dt.year==selected_year_n]
+
                     def _ultim_publicat(col, decimals=1):
-                        s = table_espanya_m[col].dropna()
+                        s = _ipc_any[col].dropna()
                         return f"{round(s.iloc[-1], decimals)}%" if len(s) else "No disponible"
 
                     def _mes_publicat(col):
-                        s = table_espanya_m[col].dropna()
+                        s = _ipc_any[col].dropna()
                         return _MESOS_CURTS[pd.to_datetime(table_espanya_m.loc[s.index[-1], "Data"]).month - 1] if len(s) else None
                     left, center, right, dreta = st.columns((1,1,1,1))
                     with left:
@@ -7582,7 +7596,7 @@ if selected == "Espanya":
                         st_metric(label="**Índex de Referència d'Actualització de Rendes**",
                                   value=_ultim_publicat("Índex de Referència d'Actualització de Rendes (IRAV)", 2),
                                   periode=_mes_publicat("Índex de Referència d'Actualització de Rendes (IRAV)"))
-                if selected_year_n!=max_year:
+                if not _ipc_mensual:
                     left, center, right= st.columns((1,1,1))
                     with left:
                         st_metric(label="**Inflació** (var. anual mitjana)", value=f"""{round(table_espanya_y[table_espanya_y.index==str(selected_year_n)]["Inflació"].values[0], 1)}%""")
@@ -8893,7 +8907,7 @@ if selected=="Comarques":
             if selected_type == "Demografia":
                 available_years, index_year = year_selector_options(f"poptott_{_nom_pob(selected_com)}", df_annual=DT_terr_y, start_year=2016, nomes_tancats=True)
                 available_years = [a for a in available_years if pd.notna(_dades_demografia(selected_com)["pob"].get(int(a), np.nan))]
-                selected_year_n = selector_any("comarques_any_dem", available_years, available_years.index(index_year), etiqueta=False)
+                selected_year_n = selector_any("comarques_any_dem", available_years, available_years.index(index_year) if index_year in available_years else len(available_years) - 1, etiqueta=False)
             else:
                 available_years, index_year = year_selector_options(f"iniviv_{selected_com}", df_quarterly=DT_terr, df_annual=DT_terr_y)
                 # El Lluçanès té compravendes, preus, superfícies i lloguer des del 2023: no s'ofereixen els anys anteriors a la sèrie.
@@ -9404,7 +9418,7 @@ if selected=="Municipis":
                 st_plotly_chart(bar_plotly(table_mun_y, table_mun.columns.tolist(), "Evolució anual dels preus per m\u00b2 construït per tipologia d'habitatge", "€/m\u00b2 construït", 2005), use_container_width=True, responsive=True)
             mostra_font(_FONT_AGENCIA)
             try:
-                tabla_estudi_oferta = table_mun_oferta(selected_mun, LAST_CLOSED_YEAR, CURRENT_YEAR_LIMIT)
+                tabla_estudi_oferta = table_mun_oferta(selected_mun, ATLAS_ANY - 1, ATLAS_ANY)
                 # Municipis sense habitatges a l'Estudi d'Oferta: no es pinta el bloc (abans sortia una taula buida).
                 if not tabla_estudi_oferta.empty and (tabla_estudi_oferta != "").to_numpy().any():
                     st.subheader("Estudi d'Oferta de Nova Construcció (APCE). Municipi de " + selected_mun.split(',')[0].strip())
@@ -9534,11 +9548,13 @@ if selected=="Municipis":
         creix = (pop_val/pop_prev - 1)*100 if pd.notnull(pop_val) and pd.notnull(pop_prev) and pop_prev>0 else np.nan
 
         # Estructura por edades (ja pre-sumada al nou JSON; mateix denominador de població)
-        age2534_year, p2534 = latest_year_value(df_pob_ine, [AGE2534_VAR], YEARS)
+        # Només els anys amb població total: la d'edats pot arribar un any abans (p. ex. el 2026) i el percentatge sortiria buit.
+        anys_pob = [y for y in YEARS if pd.notnull(get_year_val_wide(DT_mun_y, POP_COL, y))]
+        age2534_year, p2534 = latest_year_value(df_pob_ine, [AGE2534_VAR], anys_pob)
         den2534 = get_year_val_wide(DT_mun_y, POP_COL, age2534_year)
         pct2534 = (p2534/den2534*100) if pd.notnull(p2534) and pd.notnull(den2534) and den2534>0 else np.nan
 
-        age3544_year, p3544 = latest_year_value(df_pob_ine, [AGE3544_VAR], YEARS)
+        age3544_year, p3544 = latest_year_value(df_pob_ine, [AGE3544_VAR], anys_pob)
         den3544 = get_year_val_wide(DT_mun_y, POP_COL, age3544_year)
         pct3544 = (p3544/den3544*100) if pd.notnull(p3544) and pd.notnull(den3544) and den3544>0 else np.nan
 
@@ -10303,16 +10319,16 @@ if selected == "Informe de Mercat i Sectorial":
                     df_pob_ine  = add_last_cols(df_pob_ine, YEARS)
 
                     try:
-                        tabla_estudi_oferta = table_mun_oferta_aux(selected_mun, [LAST_CLOSED_YEAR, CURRENT_YEAR_LIMIT])
+                        tabla_estudi_oferta = table_mun_oferta_aux(selected_mun, [ATLAS_ANY - 1, ATLAS_ANY])
                     except:
                         tabla_estudi_oferta = None
 
                     # --- Comparativa de l'Estudi d'Oferta (Atlas) amb els municipis més
                     # propers (mateixa llista que la comparativa territorial): només l'edició
-                    # més recent (CURRENT_YEAR_LIMIT), les 3 tipologies (Total/Uni/Pluri).
+                    # més recent (ATLAS_ANY), les 3 tipologies (Total/Uni/Pluri).
                     try:
                         tabla_estudi_oferta_propers = [
-                            _build_comp_df_oferta_propers(municipis_propers, CURRENT_YEAR_LIMIT, tip)
+                            _build_comp_df_oferta_propers(municipis_propers, ATLAS_ANY, tip)
                             for tip in ["TOTAL HABITATGES", "HABITATGES UNIFAMILIARS", "HABITATGES PLURIFAMILIARS"]
                         ]
                     except Exception:
@@ -10898,7 +10914,7 @@ def oferta_normalitzar_certificat_energetic(valor):
     valor = str(valor).strip().upper()
     if valor in ["A", "B", "C", "D", "E", "F", "G"]:
         return valor
-    if "TRAM" in valor or "PROCESS" in valor:
+    if "TRAM" in valor or "TRÁM" in valor or "TRÀM" in valor or "PROCESS" in valor:
         return "En tràmit"
     return "No consta"
 
